@@ -1,0 +1,24 @@
+program: examples/train.py
+method: random
+metric:
+  name: validation/l2
+  goal: minimize
+command:
+  - uv
+  - run
+  - kdv
+  - hnko
+  - --num_steps
+  - 7500
+  - ${args}
+parameters:
+  arch.num_layers:
+    values: [3, 4, 5, 6, 7]
+  arch.hidden_dim:
+    values: [100, 150, 200, 250, 300]
+  arch.koopman_dim:
+    values: [100, 150, 200, 250, 300]
+  optim.optimizer:
+    values: ["muon", "adamw"]
+  optim.learning_rate:
+    values: [1e-5, 3e-5, 1e-4, 3e-4, 1e-3]

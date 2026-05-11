@@ -1,0 +1,51 @@
+# Bytecode / cache
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Environments
+.env
+.venv/
+venv/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+.python-version
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Experiments and run outputs
+outputs/
+checkpoints/
+models/
+wandb/
+data/
+figs/
+tables/
+tmp_plots/
+tmp_scripts/
+examples/**/checkpoints/
+examples/**/models/
+examples/**/results/predictions/
+examples/tables/
+
+# Temporary scripts/tests
+tests/
+jax-irk/
+logs/
+run.log
+run_*.log
+baselines/HNKO-Learning-Hamiltonian-neural-Koopman-operator/
+baselines/pde-transformer/
+baselines/poseidon/
+FINDINGS.md
+AGENTS.md
+CONTEXT.md
+TUNING.md
+results.tsv

@@ -1,0 +1,65 @@
+[project]
+name = "gukno"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Anonymous", email = "anonymous@example.com" }
+]
+requires-python = "==3.12.9"
+dependencies = [
+    "chex>=0.1.91",
+    "cmap>=0.7.2",
+    "cmasher>=1.9.2",
+    "datasets>=4.8.2",
+    "flax",
+    "grain>=0.2.16",
+    "h5glance>=0.9.0",
+    "h5py>=3.16.0",
+    "interpax>=0.3.14",
+    "ipython>=9.11.0",
+    "jax-bonsai",
+    "jax-tqdm>=0.4.0",
+    "jax[cuda13]==0.8.3",
+    "matplotlib>=3.10.8",
+    "ml-collections>=1.1.0",
+    "neuraloperator>=2.0.0",
+    "nvidia-ml-py>=13.590.48",
+    "optax",
+    "orbax>=0.1.9",
+    "pdetransformer>=0.1.11",
+    "petname>=2.9",
+    "safetensors>=0.7.0",
+    "tabulate>=0.10.0",
+    "the-well",
+    "timm>=1.0.26",
+    "torch>=2.11.0",
+    "torchax>=0.0.11",
+    "torchvision>=0.26.0",
+    "wandb>=0.25.1",
+    "weightwatcher>=0.7.7",
+]
+
+[project.scripts]
+ce = "gukno.cli_shortcuts:ce_main"
+kdv = "gukno.cli_shortcuts:kdv_main"
+nls = "gukno.cli_shortcuts:nls_main"
+sw = "gukno.cli_shortcuts:sw_main"
+zk = "gukno.cli_shortcuts:zk_main"
+fno_stepper = "gukno.cli_shortcuts:fno_stepper_main"
+hnko = "gukno.cli_shortcuts:hnko_main"
+eno = "gukno.cli_shortcuts:eno_main"
+gukno = "gukno.cli_shortcuts:gukno_main"
+igukno = "gukno.cli_shortcuts:igukno_main"
+gukno2 = "gukno.cli_shortcuts:gukno2_main"
+pdetransformer = "gukno.cli_shortcuts:pdetransformer_main"
+
+[build-system]
+requires = ["uv_build>=0.10.11,<0.11.0"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+optax = { git = "https://github.com/google-deepmind/optax.git" }
+flax = { git = "https://github.com/google/flax.git" }
+jax-bonsai = { git = "https://github.com/jax-ml/bonsai.git" }
+the-well = { git = "https://github.com/polymathicai/the_well" }

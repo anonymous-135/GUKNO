@@ -1,0 +1,26 @@
+program: examples/train.py
+method: random
+metric:
+  name: validation/l2
+  goal: minimize
+command:
+  - uv
+  - run
+  - kdv
+  - eno
+  - --num_steps
+  - 7500
+  - ${args}
+parameters:
+  arch.num_layers:
+    values: [3, 4, 5, 6, 7]
+  arch.hidden_dim:
+    values: [100, 150, 200, 250, 300]
+  optim.eno_optimizer:
+    values: ["muon", "adamw"]
+  optim.operator_learning_rate:
+    values: [1e-5, 3e-5, 1e-4, 3e-4, 1e-3]
+  optim.energy_learning_rate:
+    values: [1e-5, 3e-5, 1e-4, 3e-4, 1e-3]
+  loss_fn.weights.hamiltonian_pde_loss:
+    values: [1e-8, 1e-7, 1e-6, 1e-5, 1e-4, 1e-3, 1e-2, 1e-1]

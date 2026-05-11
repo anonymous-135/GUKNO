@@ -1,0 +1,32 @@
+program: examples/train.py
+method: random
+metric:
+  name: validation/l2
+  goal: minimize
+command:
+  - uv
+  - run
+  - kdv
+  - gukno
+  - --num_steps
+  - 7500
+  - --loss_fn.koopman_steps
+  - 4
+  - --loss_fn.repeat_steps
+  - 2
+  - ${args}
+parameters:
+  arch.num_layers:
+    values: [2, 3]
+  arch.hidden_dim:
+    values: [125, 150, 175, 200]
+  arch.koopman_dim:
+    values: [125, 150, 175, 200]
+  arch.modes:
+    values: [8, 12, 16]
+  optim.optimizer:
+    values: [adamw, muon]
+  optim.learning_rate:
+    values: [1e-5, 3e-5, 1e-4, 3e-4, 1e-3]
+  loss_fn.backprop_steps:
+    values: [4, 8]
