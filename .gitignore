@@ -41,7 +41,6 @@ logs/
 run.log
 run_*.log
 baselines/HNKO-Learning-Hamiltonian-neural-Koopman-operator/
-baselines/pde-transformer/
 baselines/poseidon/
 FINDINGS.md
 CONTEXT.md

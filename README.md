@@ -104,7 +104,7 @@ exporting a model that runs with JAX alone.
 | | |
 | --- | --- |
 | [`src/gukno/`](src/gukno) | The model, losses and training loop |
-| [`baselines/`](baselines) | FNO, HNKO, KNO, ENO, U-Net and PDE-Transformer |
+| [`baselines/`](baselines) | FNO, HNKO, KNO, ENO and U-Net |
 | [`configs/`](configs) | Model configurations and ablations |
 | [`examples/`](examples) | Training, data loading and evaluation |
 | [`generate_data/`](generate_data) | Numerical solvers behind the datasets |

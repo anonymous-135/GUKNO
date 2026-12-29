@@ -16,19 +16,12 @@ _SUPPORTED_MODELS = {
     "hnko",
     "kno",
     "gukno",
-    "pdetransformer",
 }
 
 _SUPPORTED_PROBLEMS = {
     "ce",
     "kdv",
     "nls",
-    "sw",
-    "zk",
-}
-
-_PDETRANSFORMER_PROBLEMS = {
-    "ce",
     "sw",
     "zk",
 }
@@ -179,17 +172,6 @@ def _run_problem(problem: str, argv: list[str] | None = None) -> int:
     if curriculum_result is not None:
         return curriculum_result
 
-    if model == "pdetransformer":
-        if problem not in _PDETRANSFORMER_PROBLEMS:
-            logger.error("PDETransformer is not configured for problem '%s'.", problem)
-            logger.info("Supported PDETransformer problems: %s", ", ".join(sorted(_PDETRANSFORMER_PROBLEMS)))
-            return 2
-
-        train_script = _project_root() / "baselines" / "pde-transformer.py"
-        sys.argv = [str(train_script), "--dataset", problem, *extra]
-        runpy.run_path(str(train_script), run_name="__main__")
-        return 0
-
     train_script = _project_root() / "examples" / "train.py"
     sys.argv = [str(train_script), "--problem", problem, "--model", model, *extra]
     runpy.run_path(str(train_script), run_name="__main__")
@@ -213,17 +195,6 @@ def _run_model(model: str, argv: list[str] | None = None) -> int:
     curriculum_result = _maybe_run_default_curriculum(problem, model, extra)
     if curriculum_result is not None:
         return curriculum_result
-
-    if model == "pdetransformer":
-        if problem not in _PDETRANSFORMER_PROBLEMS:
-            logger.error("PDETransformer is not configured for problem '%s'.", problem)
-            logger.info("Supported PDETransformer problems: %s", ", ".join(sorted(_PDETRANSFORMER_PROBLEMS)))
-            return 2
-
-        train_script = _project_root() / "baselines" / "pde-transformer.py"
-        sys.argv = [str(train_script), "--dataset", problem, *extra]
-        runpy.run_path(str(train_script), run_name="__main__")
-        return 0
 
     train_script = _project_root() / "examples" / "train.py"
     sys.argv = [str(train_script), "--problem", problem, "--model", model, *extra]
@@ -269,7 +240,3 @@ def eno_main() -> int:
 
 def gukno_main() -> int:
     return _run_model("gukno")
-
-
-def pdetransformer_main() -> int:
-    return _run_model("pdetransformer")

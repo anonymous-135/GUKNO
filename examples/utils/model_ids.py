@@ -6,7 +6,6 @@ import petname
 
 # Order matters: longer names first to avoid partial prefix matches.
 NETWORK_PREFIXES = (
-    "pdetransformer",
     "fno_continuous",
     "unet_stepper",
     "fno_stepper",

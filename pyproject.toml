@@ -27,15 +27,10 @@ dependencies = [
     "nvidia-ml-py>=13.590.48",
     "optax>=0.2.9",
     "orbax>=0.1.9",
-    "pdetransformer>=0.1.11",
     "petname>=2.9",
     "safetensors>=0.7.0",
     "tabulate>=0.10.0",
     "the-well",
-    "timm>=1.0.26",
-    "torch>=2.11.0",
-    "torchax>=0.0.11",
-    "torchvision>=0.26.0",
     "wandb>=0.25.1",
     "weightwatcher>=0.7.7",
 ]
@@ -51,7 +46,6 @@ hnko = "gukno.cli_shortcuts:hnko_main"
 eno = "gukno.cli_shortcuts:eno_main"
 kno = "gukno.cli_shortcuts:kno_main"
 gukno = "gukno.cli_shortcuts:gukno_main"
-pdetransformer = "gukno.cli_shortcuts:pdetransformer_main"
 
 [build-system]
 requires = ["uv_build>=0.10.11,<0.11.0"]

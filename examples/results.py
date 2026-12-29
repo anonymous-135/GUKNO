@@ -5,7 +5,6 @@ import os
 import sys
 from collections import Counter
 from datetime import datetime
-from functools import lru_cache
 from pathlib import Path
 
 import cloudpickle
@@ -39,15 +38,10 @@ DISPLAY_NAMES = {
     "hnko": "HNKO",
     "kno": "KNO",
     "gukno": "GUKNO",
-    "pdetransformer": "PDETransformer",
 }
 NETWORK_ALIASES = {
     "fno": "fno_stepper",
-    "pde-transformer": "pdetransformer",
 }
-PDETRANSFORMER_CHECKPOINT_ROOT = PROJECT_ROOT / "baselines" / "checkpoints" / "pdetransformer"
-PDETRANSFORMER_DEFAULT_SPATIAL_SKIPS = 1
-PDETRANSFORMER_DEFAULT_TEMPORAL_SKIPS = 1
 
 
 def _canonical_network(network: str):
@@ -58,64 +52,6 @@ def _parse_steps(value: str | None):
     if value is None or value == "all":
         return value
     return int(value)
-
-
-def _pdetransformer_checkpoint_path(model_id: str) -> Path:
-    run_dir = PDETRANSFORMER_CHECKPOINT_ROOT / model_id
-    for filename in ("best.ckpt", "last.ckpt"):
-        path = run_dir / filename
-        if path.exists():
-            return path
-    return run_dir / "best.ckpt"
-
-
-def _discover_pdetransformer_model_ids(problem: str) -> list[str]:
-    if not PDETRANSFORMER_CHECKPOINT_ROOT.exists():
-        return []
-
-    model_ids = set()
-    for path in PDETRANSFORMER_CHECKPOINT_ROOT.glob(f"pdetransformer_{problem}_*/*.ckpt"):
-        model_ids.add(path.parent.name)
-    return sorted(model_ids)
-
-
-@lru_cache(maxsize=None)
-def _checkpoint_hparams(path: str) -> dict:
-    import torch
-
-    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
-    return checkpoint.get("hyper_parameters", {})
-
-
-def _pdetransformer_hparam(path: Path, name: str):
-    return _checkpoint_hparams(str(path)).get(name)
-
-
-def _resolve_pdetransformer_loader_hparam(
-    models: list[tuple[str, str, Path]] | None,
-    name: str,
-    default: int,
-) -> int | None:
-    if models is None:
-        return None
-
-    paths = [path for network, _, path in models if network == "pdetransformer"]
-    if not paths:
-        return None
-
-    values = {
-        int(value)
-        for path in paths
-        if (value := _pdetransformer_hparam(path, name)) is not None
-    }
-    if len(values) > 1:
-        raise ValueError(
-            f"PDETransformer checkpoints disagree on {name}: {sorted(values)}. "
-            f"Pass --{name} explicitly."
-        )
-    if values:
-        return next(iter(values))
-    return default
 
 
 def _model_display_name(network: str, model_id: str, counts: Counter):
@@ -136,12 +72,7 @@ def _resolve_model_specs(args) -> list[tuple[str, str, Path]]:
                 pass
 
             network = _canonical_network(model_or_network)
-            if network == "pdetransformer":
-                matched_ids = _discover_pdetransformer_model_ids(args.problem)
-            else:
-                matched_ids = saved_model_ids(
-                    PROJECT_ROOT, f"{network}_{args.problem}_*"
-                )
+            matched_ids = saved_model_ids(PROJECT_ROOT, f"{network}_{args.problem}_*")
             if not matched_ids:
                 raise ValueError(
                     f"'{model_or_network}' is neither a model id nor a network with saved "
@@ -151,12 +82,7 @@ def _resolve_model_specs(args) -> list[tuple[str, str, Path]]:
     else:
         for network in args.networks:
             network = _canonical_network(network)
-            if network == "pdetransformer":
-                model_ids.extend(_discover_pdetransformer_model_ids(args.problem))
-            else:
-                model_ids.extend(
-                    saved_model_ids(PROJECT_ROOT, f"{network}_{args.problem}_*")
-                )
+            model_ids.extend(saved_model_ids(PROJECT_ROOT, f"{network}_{args.problem}_*"))
 
     if not model_ids:
         raise ValueError("No models specified or discovered.")
@@ -171,10 +97,7 @@ def _resolve_model_specs(args) -> list[tuple[str, str, Path]]:
             )
             continue
 
-        if network == "pdetransformer":
-            path = _pdetransformer_checkpoint_path(model_id)
-        else:
-            path = model_path_from_id(PROJECT_ROOT, model_id)
+        path = model_path_from_id(PROJECT_ROOT, model_id)
         if not path.exists():
             raise ValueError(f"Model not found: {path}")
         resolved.append((network, model_id, path))
@@ -184,12 +107,7 @@ def _resolve_model_specs(args) -> list[tuple[str, str, Path]]:
     return resolved
 
 
-def _load_model(network: str, path: Path):
-    if network == "pdetransformer":
-        from baselines.pdetransformer_adapter import load_lightning_module
-
-        return load_lightning_module(path)
-
+def _load_model(path: Path):
     if path.suffix == ".json":
         from examples.utils.model_io import load_model_export
 
@@ -212,30 +130,14 @@ def _batch_size(args) -> int:
     return 15
 
 
-def _make_loader_args(args, models: list[tuple[str, str, Path]] | None = None):
-    spatial_skips = args.spatial_skips
-    if spatial_skips is None:
-        spatial_skips = _resolve_pdetransformer_loader_hparam(
-            models,
-            "spatial_skips",
-            PDETRANSFORMER_DEFAULT_SPATIAL_SKIPS,
-        )
-
-    temporal_skips = args.temporal_skips
-    if temporal_skips is None:
-        temporal_skips = _resolve_pdetransformer_loader_hparam(
-            models,
-            "temporal_skips",
-            PDETRANSFORMER_DEFAULT_TEMPORAL_SKIPS,
-        )
-
+def _make_loader_args(args):
     return {
         "problem": args.problem,
         "split": args.split,
         "batch_size": _batch_size(args),
         "steps": _parse_steps(args.steps),
-        "spatial_skips": spatial_skips,
-        "temporal_skips": temporal_skips,
+        "spatial_skips": args.spatial_skips,
+        "temporal_skips": args.temporal_skips,
         "seed": args.seed,
     }
 
@@ -245,7 +147,7 @@ def _evaluate_models(args, aggregate_values: bool):
     spec = get_problem_spec(args.problem)
     t_end = spec.t_end_for_split(args.split)
     counts = Counter(network for network, _, _ in models)
-    loader_args = _make_loader_args(args, models)
+    loader_args = _make_loader_args(args)
     results = {}
 
     use_tqdm = not getattr(args, "no_tqdm", False)
@@ -254,7 +156,7 @@ def _evaluate_models(args, aggregate_values: bool):
         display_name = _model_display_name(network, model_id, counts)
         print(f"Evaluating {display_name}...")
         try:
-            model = _load_model(network, path)
+            model = _load_model(path)
             dataloader = make_dataloader(**loader_args)
             results[display_name] = evaluate_model(
                 model,
@@ -333,7 +235,7 @@ def _select_sample(dataloader, sample_idx: int):
 
 def _predict_sample(args, spec: ProblemSpec):
     models = _resolve_model_specs(args)
-    loader = make_dataloader(**_make_loader_args(args, models))
+    loader = make_dataloader(**_make_loader_args(args))
     u0, u = _select_sample(loader, args.sample_idx)
     t = make_eval_time(u, spec.t_end_for_split(args.split))
 
@@ -346,7 +248,7 @@ def _predict_sample(args, spec: ProblemSpec):
         display_name = _model_display_name(network, model_id, counts)
         print(f"Predicting {display_name}...")
         try:
-            model = _load_model(network, path)
+            model = _load_model(path)
             pred = predict_model(model, u0, t, target_shape=u.shape)
             predictions[display_name] = inv_standardize_fn(pred)
         except Exception as e:

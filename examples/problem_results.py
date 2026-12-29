@@ -2,8 +2,8 @@
 """Generate all results for a specified problem.
 
 This combines the per-problem result scripts into one. It discovers saved
-models (both .pkl and pdetransformer checkpoints) and runs the three result
-types (table, plot-error, plot-pred) by invoking examples/results.py.
+models and runs the three result types
+(table, plot-error, plot-pred) by invoking examples/results.py.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from gukno.utils.device_selection import non_negative_int
 
 # PROJECT_ROOT should point to the repository root (one level above examples/)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-PDETRANSFORMER_CHECKPOINT_ROOT = PROJECT_ROOT / "baselines" / "checkpoints" / "pdetransformer"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
@@ -25,8 +24,6 @@ from examples.utils.model_ids import saved_model_ids  # noqa: E402
 
 # Problems supported by the repository
 PROBLEMS = ["ce", "kdv", "nls", "sw", "zk"]
-# PDETransformer is only available for these problems
-PDETRANSFORMER_PROBLEMS = {"ce", "sw", "zk"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -59,32 +56,21 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _model_names_for_problem(problem: str) -> list[str]:
-    names = [
+    return [
         f"gukno_{problem}_final",
         f"fno_stepper_{problem}_final",
         f"hnko_{problem}_final",
         f"eno_{problem}_final",
     ]
-    if problem in PDETRANSFORMER_PROBLEMS:
-        names.append(f"pdetransformer_{problem}_final")
-    return names
 
 
 def _check_models_for_problem(problem: str) -> list[str]:
     models_dir = PROJECT_ROOT / "models"
     existing = []
 
-    # First, discover saved models matching the pattern *_{problem}_*
+    # Discover saved models matching the pattern *_{problem}_*
     if models_dir.exists():
         existing.extend(saved_model_ids(PROJECT_ROOT, f"*_{problem}_*"))
-
-    # Next, discover PDETransformer checkpoint runs (each run is a directory)
-    if PDETRANSFORMER_CHECKPOINT_ROOT.exists():
-        for ckpt in sorted(PDETRANSFORMER_CHECKPOINT_ROOT.glob(f"pdetransformer_{problem}_*/*")):
-            # ckpt is a file like .../pdetransformer_{problem}_{run}/best.ckpt
-            run_dir = ckpt.parent
-            if run_dir.name not in existing:
-                existing.append(run_dir.name)
 
     # If nothing found, fall back to the conservative list (for nicer warnings)
     if not existing:
