@@ -18,8 +18,9 @@ Training writes each model to `models/` as:
 | `<name>.reference.safetensors` | A fixed input and the model's predictions for it |
 | `<name>.pkl` | The pickled model, for local use only. Do not distribute it |
 
-To reproduce results, check out the recorded commit, install with `uv sync`, and
-place the first three files in `models/`. `examples/results.py` then uses them.
+To use a model, install with `uv sync` and place the first three files in `models/`.
+`bash download_models.sh` does this for the [released models](https://doi.org/10.5281/zenodo.25755571),
+whose metadata leaves out the git commit. `examples/results.py` then uses them.
 Loading rebuilds the model, recomputes the reference predictions and fails if
 they differ:
 

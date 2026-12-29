@@ -62,6 +62,21 @@ u = model(u0, koopman_steps=4, repeat_steps=2)  # (1, 8, 64, 1)
 u = model.inference(u0, t=jnp.array([0.01, 0.05, 0.3]))  # (1, 3, 64, 1)
 ```
 
+## Trained models
+
+The [trained models](https://doi.org/10.5281/zenodo.25755571) from the paper are available for
+GUKNO and all baselines, with three seeds per equation:
+
+```bash
+bash download_models.sh          # GUKNO (0.1 GB); --all adds the baselines (1.5 GB in total)
+```
+
+```python
+from examples.utils.model_io import load_model_export
+
+model = load_model_export("models/gukno_kdv_seed0.json")  # or nls, zk; seed0 to seed2
+```
+
 ## Reproducing the experiments
 
 **1. Download the data.** The [datasets](https://doi.org/10.5281/zenodo.25494720) cover three equations:
