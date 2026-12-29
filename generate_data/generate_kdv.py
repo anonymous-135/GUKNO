@@ -18,6 +18,9 @@ if __package__ is None or __package__ == "":
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from jax_irk import Dx, Dxx, make_irk_solve
+from examples.kdv.conserved_quantities import H as kdv_H
+from examples.kdv.conserved_quantities import M as kdv_M
+from examples.kdv.conserved_quantities import N as kdv_N
 from generate_data.generate_ic_truncated_fourier import (
     TruncatedFourierICConfig,
     TruncatedFourierICSampler,
@@ -70,33 +73,30 @@ def _summarize_error_stats(stats: dict[str, dict[str, float]]) -> dict[str, dict
     return summary
 
 
-def _spectral_derivative(u: jax.Array, dx: float, axis: int = -1) -> jax.Array:
-    n = u.shape[axis]
-    shape = [1] * u.ndim
-    shape[axis] = n
-    k = (2 * jnp.pi * jnp.fft.fftfreq(n, d=dx)).reshape(shape)
-    du = jnp.fft.ifft(1j * k * jnp.fft.fft(u, axis=axis), axis=axis)
-    if jnp.issubdtype(u.dtype, jnp.complexfloating):
-        return du
-    return du.real
-
-
 def _update_kdv_conserved_quantity_stats(
     stats: dict[str, dict[str, float]],
     trajectories: np.ndarray,
     dx: float,
+    spatial_order: int = 4,
 ) -> None:
     u = jnp.asarray(trajectories)
     u0 = u[:, 0]
-    u_x = _spectral_derivative(u, dx, axis=-1)
-    u0_x = _spectral_derivative(u0, dx, axis=-1)
-
-    quantity_m = jnp.sum(u, axis=-1) * dx
-    quantity_m0 = jnp.sum(u0, axis=-1) * dx
-    quantity_n = jnp.sum(0.5 * u**2, axis=-1) * dx
-    quantity_n0 = jnp.sum(0.5 * u0**2, axis=-1) * dx
-    quantity_h = jnp.sum(u**3 - 0.5 * u_x**2, axis=-1) * dx
-    quantity_h0 = jnp.sum(u0**3 - 0.5 * u0_x**2, axis=-1) * dx
+    quantity_m = kdv_M(u, dx=dx, axes=(-1,))
+    quantity_m0 = kdv_M(u0, dx=dx, axes=(-1,))
+    quantity_n = kdv_N(u, dx=dx, axes=(-1,))
+    quantity_n0 = kdv_N(u0, dx=dx, axes=(-1,))
+    quantity_h = kdv_H(
+        u,
+        dx=dx,
+        axes=(-1,),
+        derivative_order=spatial_order,
+    )
+    quantity_h0 = kdv_H(
+        u0,
+        dx=dx,
+        axes=(-1,),
+        derivative_order=spatial_order,
+    )
 
     _update_error_stats(stats, "M", _relative_conserved_quantity_error(quantity_m, quantity_m0))
     _update_error_stats(stats, "N", _relative_conserved_quantity_error(quantity_n, quantity_n0))
@@ -240,6 +240,7 @@ def generate_kdv_array_record(
                     conserved_quantity_stats,
                     trajectories_np,
                     dx=stored_dx,
+                    spatial_order=spatial_order,
                 )
 
                 for i in range(trajectories_np.shape[0]):
@@ -301,7 +302,13 @@ def generate_kdv_array_record(
         "conserved_quantity_error_metric": "nMSE",
         "conserved_quantity_nMSE": conserved_quantity_errors,
         "conserved_quantity_error_epsilon": 1e-6,
-        "conserved_quantity_hamiltonian_derivative_method": "spectral",
+        "conserved_quantity_evaluation_grid": "stored",
+        "conserved_quantity_derivative_method": "central_difference",
+        "conserved_quantity_derivative_order": spatial_order,
+        "conserved_quantity_hamiltonian_derivative_method": "central_difference",
+        "conserved_quantity_hamiltonian_definition": (
+            "periodic_centered_finite_difference_discrete"
+        ),
     }
     metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
     print(f"Wrote metadata to {metadata_path}")

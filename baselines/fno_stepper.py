@@ -3,7 +3,7 @@ import interpax
 import jax
 import jax.numpy as jnp
 from gukno.utils.complex_real_conversion import complex_to_real, real_to_complex
-from gukno.networks.fno import FNO
+from gukno.networks.backbones.fno import FNO
 from gukno.networks.embeddings import SinusoidalEmbedding as PositionalEmbedding
 from gukno.utils.kernel_inits import get_kernel_init
 from functools import partial
@@ -89,8 +89,11 @@ class FNOStepper(nnx.Module):
 
         state_axes = nnx.StateAxes({...: nnx.Carry})
 
-        should_stop_gradient = jnp.zeros((steps,), dtype=bool).at[1::backprop_steps].set(True)
-        if backprop_steps < steps:
+        # Truncate gradients every `backprop_steps` steps; -1 disables truncation.
+        if backprop_steps != -1 and backprop_steps <= 0:
+            raise ValueError(f"backprop_steps must be positive or -1, got {backprop_steps}.")
+        should_stop_gradient = jnp.zeros((steps,), dtype=bool)
+        if backprop_steps != -1:
             should_stop_gradient = should_stop_gradient.at[
                 backprop_steps::backprop_steps
             ].set(True)
@@ -104,7 +107,7 @@ class FNOStepper(nnx.Module):
 
         return u_sequence
 
-    def inference(self, u_0, t, interpolation_method="akima"):
+    def inference(self, u_0, t, interpolation_method="linear"):
         """
         Evolve the system from initial state u_0 over requested time points.
 

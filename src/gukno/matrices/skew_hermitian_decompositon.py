@@ -6,8 +6,8 @@ from jax import random
 
 from gukno.utils.kernel_inits import get_kernel_init
 
-from gukno.networks.mlp import MLP
-from gukno.networks.siren import Siren
+from gukno.networks.backbones.mlp import MLP
+from gukno.networks.backbones.siren import Siren
 from .stiefel import StiefelMatrix
 
 default_kernel_init = get_kernel_init("orthogonal")
@@ -93,6 +93,7 @@ class SkewHermitianDecompositionMatrix(nnx.Module):
         eigval_network_type="mlp",
         eigval_w0=30.0,
         eigval_w0_initial=30.0,
+        eigval_in_channels=None,
         stiefel_dense_parameterization=True,
     ):
         self.dim = dim
@@ -105,7 +106,7 @@ class SkewHermitianDecompositionMatrix(nnx.Module):
 
         if eigval_network:
             self.eigvals = MLPEigvalNetwork(
-                self.dim,
+                self.dim if eigval_in_channels is None else eigval_in_channels,
                 self.num_eigvals,
                 self.num_eigvals,
                 num_layers=num_layers,

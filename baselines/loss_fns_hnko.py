@@ -1,5 +1,5 @@
 import jax.numpy as jnp
-from flax import nnx
+from gukno.utils.error_metrics import mse
 
 def get_loss_fn(config):
     weights_config = getattr(config.loss_fn, "weights", {})
@@ -17,7 +17,7 @@ def get_loss_fn(config):
     loss_terms = ["autoencoder_loss", "koop_loss", "sphere_loss", "deg_loss", "ind_loss"]
     loss_weights = {term: configured_weight(term) for term in loss_terms}
 
-    def loss_fn(model, batch, rng=nnx.Rngs(0)):
+    def loss_fn(model, batch, rng):
         u_0, u_traj = batch
 
         v = model.v/jnp.linalg.norm(model.v, axis=0)
@@ -41,10 +41,16 @@ def get_loss_fn(config):
             jnp.stack([loss_weights[name] * loss_terms[name] for name in loss_terms])
         )
 
-        metrics = {"total_loss": total_loss} | loss_terms
+        # Not trained on: the error of the decoded rollout, as the FNO stepper's
+        # u_loss, to select the best model on.
+        spatial_axes = tuple(range(-2, -model.spatial_dims-2, -1))
+        prediction_loss = mse(model.decode(u_koop_pred), u_traj, axis=spatial_axes).mean()
+
+        metrics = {"total_loss": total_loss} | loss_terms | {"prediction_loss": prediction_loss}
 
         return total_loss, (loss_terms, metrics)
 
-    loss_fn.metrics = ["total_loss"] + loss_terms
+    loss_fn.training_metrics = ["total_loss"] + loss_terms
+    loss_fn.metrics = loss_fn.training_metrics + ["prediction_loss"]
 
     return loss_fn

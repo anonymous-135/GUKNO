@@ -1,12 +1,22 @@
 if __name__ == "__main__":
+    import argparse
+    from pathlib import Path
+    import sys
     import numpy as np
-    from dataloaders import get_dataloaders
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from examples.kdv.dataloaders import get_dataloaders
+    from gukno.utils.device_selection import non_negative_int
     from tqdm import tqdm
+
+    parser = argparse.ArgumentParser(description="Compute KdV training-set statistics.")
+    parser.add_argument("--seed", type=non_negative_int, default=0)
+    args = parser.parse_args()
 
     train_loader = get_dataloaders(
         split="train",
         batch_size=10,
         steps="all",
+        seed=args.seed,
         #mean=np.array([0.0], dtype=np.float32),
         #std=np.array([1.0], dtype=np.float32),
     )

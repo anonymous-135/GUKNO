@@ -1,7 +1,5 @@
 import jax
 import jax.numpy as jnp
-from jax import random
-
 from flax import nnx
 from flax.nnx import rnglib
 from flax.nnx.nn import initializers
@@ -75,6 +73,9 @@ class Identity(nnx.Module):
 		return jnp.eye(self.dim, dtype=jnp.float32)
 
 class OrthogonalDecompositionMatrix(nnx.Module):
+	# Defaults for models saved before these attributes existed.
+	eigval_context_mode = "full"
+
 	def __init__(
      	self, dim,
 		rank = None,
@@ -90,16 +91,30 @@ class OrthogonalDecompositionMatrix(nnx.Module):
 		complex_weights = False,
 		complex_input = False,
 		spatial_dims = 1,
-		num_layers = 3,
+		num_layers = 2,
 		eigval_network_type="mlp",
 		eigval_w0=30.0,
 		eigval_w0_initial=30.0,
+		eigval_context_mode="full",
 		gram_identity_init=True,
+		gram_trainable=True,
 		gram_dense_parameterization=True,
+		gram_determinant_normalize=False,
+		gram_spectral_normalize=False,
+		gram_spectral_condition_max=0.0,
 		stiefel_dense_parameterization=True,
 		aggregation_fn = None,
 		):
+		if eigval_context_mode not in {
+			"full", "inactive", "invariants", "action_invariants"
+		}:
+			raise ValueError(
+				"eigval_context_mode must be 'full', 'inactive', "
+				"'invariants', or 'action_invariants'."
+			)
 
+		self.eigval_context_mode = eigval_context_mode
+		action_dim = (dim if not rank else min(rank, dim)) // 2
 		self.S = SkewSymmetricDecompositionMatrix(
 			dim,
 			rank,
@@ -115,6 +130,11 @@ class OrthogonalDecompositionMatrix(nnx.Module):
 			eigval_network_type=eigval_network_type,
 			eigval_w0=eigval_w0,
 			eigval_w0_initial=eigval_w0_initial,
+			eigval_in_channels=(
+				dim + action_dim
+				if eigval_context_mode == "action_invariants"
+				else dim
+			),
 			stiefel_dense_parameterization=stiefel_dense_parameterization,
 		)
 		if gram_matrix:
@@ -123,7 +143,11 @@ class OrthogonalDecompositionMatrix(nnx.Module):
 				rngs=rngs,
 				param_dtype=param_dtype,
 				identity_init=gram_identity_init,
+				trainable=gram_trainable,
 				dense_parameterization=gram_dense_parameterization,
+				determinant_normalize=gram_determinant_normalize,
+				spectral_normalize=gram_spectral_normalize,
+				spectral_condition_max=gram_spectral_condition_max,
 			)
 		else:
 			self.R = Identity(dim)
@@ -131,13 +155,58 @@ class OrthogonalDecompositionMatrix(nnx.Module):
 		self.aggregation_fn = aggregation_fn or nnx.identity
 		self.dropout = nnx.Dropout(dropout, rngs=rngs)
 
-	def __call__(self, x, t=1.0):
+	def inactive_coordinates(self, x):
+		"""Project observables onto the structural zero-generator subspace."""
+		whitened = self.R.encode(x)
+		active = self.S.Q.encode(self.S.Q.decode(whitened))
+		return whitened - active
+
+	def inactive_context(self, x):
+		"""Aggregate a function latent and return its inactive coordinates."""
+		return self.inactive_coordinates(self.aggregation_fn(x))
+
+	def active_actions(self, x):
+		"""Return aggregated squared radii of the active rotation blocks."""
+		whitened = self.R.encode(x)
+		modal = self.S.Q.decode(whitened)
+		modal_pairs = modal.reshape(*modal.shape[:-1], -1, 2)
+		return self.aggregation_fn(jnp.sum(modal_pairs**2, axis=-1))
+
+	def invariant_context(self, x):
+		"""Return inactive coordinates plus invariant rotation-block powers."""
+		actions = self.active_actions(x)
+		paired_actions = jnp.repeat(actions, 2, axis=-1)
+		action_embedding = self.S.Q.encode(paired_actions)
+		return self.inactive_context(x) + action_embedding
+
+	def action_invariant_context(self, x):
+		"""Return separate inactive coordinates and rotation-block actions."""
+		inactive = self.inactive_context(x)
+		actions = self.active_actions(x).astype(inactive.dtype)
+		return jnp.concatenate((inactive, actions), axis=-1)
+
+	def spectral_context(self, x):
+		if self.eigval_context_mode == "action_invariants":
+			context = self.action_invariant_context(x)
+		elif self.eigval_context_mode == "invariants":
+			context = self.invariant_context(x)
+		else:
+			context = self.aggregation_fn(x)
+			if self.eigval_context_mode == "inactive":
+				context = self.inactive_coordinates(context)
+		return self.S.eigvals(context)
+
+	def __call__(self, x, t=1.0, spectral_context=None):
 		"""Compute the action of the unitary matrix on a vector v, U @ v."""
 		with jax.default_matmul_precision("highest"):
 			x = jnp.expand_dims(x, 1) # add time dimension
 			v_1 = self.R.encode(x)
 			v_2 = self.S.Q.decode(v_1)
-			eigvals = self.S.eigvals(self.aggregation_fn(x.squeeze(1)))
+			eigvals = (
+				self.spectral_context(x.squeeze(1))
+				if spectral_context is None
+				else spectral_context
+			)
 			v_3 = expm_multiply_batched(
 				eigvals,
 				v_2,
@@ -156,7 +225,7 @@ class OrthogonalDecompositionMatrix(nnx.Module):
 			Q_inv = Q.T
 
 			if eigvals is None:
-				eigvals = random.normal(random.key(0), Q.shape[1])
+				eigvals = jnp.zeros(self.S.num_eigvals, dtype=Q.dtype)
 
 			return I + triangular_solve(
 				R,

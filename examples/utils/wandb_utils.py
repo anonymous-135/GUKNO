@@ -24,11 +24,19 @@ def get_wandb_tags(config):
         tags.append(f"{config.arch.modes} modes")
     if hasattr(config.arch, "gram_matrix") and config.arch.gram_matrix:
         tags.append("Gram Matrix")
-    if hasattr(config.arch, "koopman_matrix") and config.arch.koopman_matrix:
-        tags.append("Unitary Koopman Matrix")
+    koopman_matrix = getattr(config.arch, "koopman_matrix", "")
+    matrix_tags = {
+        "unitary_factorized": "Unitary Factorized Koopman Matrix",
+        "orthogonal_factorized": "Orthogonal Factorized Koopman Matrix",
+        "unitary": "Unitary Discrete Koopman Matrix",
+        "orthogonal": "Orthogonal Discrete Koopman Matrix",
+        "unconstrained_complex": "Unconstrained Complex Koopman Matrix",
+        "unconstrained_orthogonal": "Unconstrained Real Koopman Matrix",
+    }
+    if koopman_matrix in matrix_tags:
+        tags.append(matrix_tags[koopman_matrix])
     if hasattr(config.arch, "stiefel_method") and config.arch.stiefel_method:
         tags.append(f"{config.arch.stiefel_method} method")
-    koopman_matrix = getattr(config.arch, "koopman_matrix", "")
     if "unitary" in koopman_matrix or "complex" in koopman_matrix:
         tags.append("Complex Observables")
         tags.append("Complex Weights")

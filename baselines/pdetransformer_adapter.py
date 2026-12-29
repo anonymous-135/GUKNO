@@ -18,6 +18,8 @@ if str(PDE_TRANSFORMER_ROOT) not in sys.path:
 
 from pdetransformer.core.mixed_channels import PDETransformer, SingleStepSupervised
 
+from gukno.utils.resample import resample_spatial
+
 
 def _inference_device() -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -100,41 +102,22 @@ class PDETransformerSingleStepSupervised(SingleStepSupervised):
         return sample_size
 
     def _is_periodic(self) -> bool:
-        config = getattr(self.model, "config", None)
-        if config is None:
+        """Whether the data are periodic, according to the training problem."""
+        dataset = self.hparams.get("dataset")
+        if dataset is None:
+            # The architecture's own setting says nothing about the data.
             return True
-        if isinstance(config, dict):
-            return bool(config.get("periodic", True))
-        return bool(getattr(config, "periodic", True))
+        from examples.utils.problem_specs import get_problem_spec
 
-    def _resample_spatial(self, u, spatial_discretization, interpolation_method="akima"):
-        spatial_shape = tuple(u.shape[1:-1])
-        target_shape = tuple(spatial_discretization)
-        if spatial_shape == target_shape:
-            return u
+        return get_problem_spec(dataset).train_periodic_bcs
 
-        if len(target_shape) != 2:
-            raise ValueError(f"PDETransformer expects 2D spatial data, got target shape {target_shape}.")
-
-        values = jnp.moveaxis(u, (1, 2), (0, 1))
-        x = jnp.linspace(0.0, 1.0, spatial_shape[0])
-        y = jnp.linspace(0.0, 1.0, spatial_shape[1])
-        xq, yq = jnp.meshgrid(
-            jnp.linspace(0.0, 1.0, target_shape[0]),
-            jnp.linspace(0.0, 1.0, target_shape[1]),
-            indexing="ij",
-        )
-        values = interpax.interp2d(
-            xq.ravel(),
-            yq.ravel(),
-            x,
-            y,
-            values,
+    def _resample_spatial(self, u, spatial_discretization, interpolation_method="linear"):
+        return resample_spatial(
+            u,
+            tuple(spatial_discretization),
+            periodic=self._is_periodic(),
             method=interpolation_method,
-            extrap=True,
-        ).reshape(*target_shape, *values.shape[2:])
-
-        return jnp.moveaxis(values, (0, 1), (1, 2))
+        )
 
     def _predict_next_torch(self, current: torch.Tensor) -> torch.Tensor:
         return self.model(current).sample
@@ -163,7 +146,7 @@ class PDETransformerSingleStepSupervised(SingleStepSupervised):
             pred = self._resample_spatial(pred, output_spatial_discretization)
         return pred
 
-    def inference(self, u0, t, interpolation_method="akima"):
+    def inference(self, u0, t, interpolation_method="linear"):
         """
         Autoregress PDETransformer predictions and interpolate them to requested times.
 

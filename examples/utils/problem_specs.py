@@ -42,6 +42,8 @@ class ProblemSpec:
     grad_accum_batch_size: int | None = None
     eno_supported: bool = False
     eno_channels: int | None = None
+    # The operator G in du/dt = G(dH/du) that ENO is given (see ENO_OPERATORS).
+    eno_operator: str = "dx"
 
     def metadata_path(self, split: str) -> Path:
         return Path("data") / self.name / f"{split}_metadata.json"
@@ -133,6 +135,7 @@ def _build_specs() -> dict[str, ProblemSpec]:
     from examples.kdv.conserved_quantities import N as kdv_N
     from examples.nls.conserved_quantities import H as nls_H
     from examples.nls.conserved_quantities import N as nls_N
+    from examples.nls.conserved_quantities import P as nls_P
     from examples.sw.conserved_quantities import M as sw_M
     from examples.zk.conserved_quantities import H as zk_H
     from examples.zk.conserved_quantities import N as zk_N
@@ -153,8 +156,9 @@ def _build_specs() -> dict[str, ProblemSpec]:
             wandb_project="ce-gauss",
             validation_steps=20,
             grad_accum_batch_size=8,
-            eno_supported=True,
-            eno_channels=4,
+            # Ideal compressible Euler is Hamiltonian only with a state-dependent
+            # operator, which ENO's fixed operators cannot express.
+            eno_supported=False,
         ),
         "kdv": ProblemSpec(
             name="kdv",
@@ -193,9 +197,12 @@ def _build_specs() -> dict[str, ProblemSpec]:
             validation_steps=64,
             eno_supported=True,
             eno_channels=2,
+            # i u_t is Hamiltonian in the real and imaginary parts of u.
+            eno_operator="J",
             conserved_quantities=(
                 ConservedQuantitySpec(r"$\mathcal{H}$", nls_H),
                 ConservedQuantitySpec(r"$\mathcal{N}$", nls_N),
+                ConservedQuantitySpec(r"$\mathcal{P}$", nls_P),
             ),
             plot_complex_abs=True,
         ),
@@ -233,6 +240,8 @@ def _build_specs() -> dict[str, ProblemSpec]:
             grad_accum_batch_size=8,
             eno_supported=True,
             eno_channels=1,
+            # Arrays are (y, x), and u_t = d/dx (dH/du).
+            eno_operator="dx1",
             conserved_quantities=(
                 ConservedQuantitySpec(r"$\mathcal{H}$", zk_H),
                 ConservedQuantitySpec(r"$\mathcal{N}$", zk_N),

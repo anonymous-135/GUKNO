@@ -23,6 +23,9 @@ def spectral_derivative(u, dx, axis=-1):
     """
     Compute the spectral derivative of u along one or more axes.
 
+    Several axes are differentiated in turn, which gives the mixed derivative
+    (d_x d_y u), not the gradient. For a gradient, call this once per axis.
+
     Parameters
     ----------
     u : array
@@ -42,3 +45,30 @@ def spectral_derivative(u, dx, axis=-1):
         out = _spectral_derivative_1d(out, d, ax)
 
     return out
+
+
+def _wavenumbers(u, dx, axis):
+    n = u.shape[axis]
+    shape = [1] * u.ndim
+    shape[axis] = n
+    return (jnp.fft.fftfreq(n, d=dx) * 2 * jnp.pi).reshape(shape)
+
+
+def _apply_multiplier(u, multiplier, axis):
+    out = jnp.fft.ifft(multiplier * jnp.fft.fft(u, axis=axis), axis=axis)
+    return out if jnp.iscomplexobj(u) else out.real
+
+
+def spectral_dx(u, dx, axis=-1):
+    """Periodic first derivative along one axis; real for real input. On an even grid
+    the Nyquist mode is dropped, as its first derivative has no defined sign."""
+    n = u.shape[axis]
+    k = _wavenumbers(u, dx, axis)
+    if n % 2 == 0:
+        k = jnp.where(jnp.arange(n).reshape(k.shape) == n // 2, 0.0, k)
+    return _apply_multiplier(u, 1j * k, axis)
+
+
+def spectral_dxx(u, dx, axis=-1):
+    """Periodic second derivative along one axis; real for real input."""
+    return _apply_multiplier(u, -_wavenumbers(u, dx, axis) ** 2, axis)

@@ -12,6 +12,16 @@ def get_config():
     optim.optimizer = "muon"
     optim.lr_schedule = "cosine"
     optim.warmup_steps = 1000
+    # The optimizer's fallbacks, exposed for the command line (scripts/baseline_sweep.py).
+    optim.cosine_decay_steps = 50_000
+    optim.cosine_alpha = 1e-3
+    optim.cosine_restart_steps = ""  # cycle ends for lr_schedule="cosine_warm_restarts"
+    # cosine_warm_restarts only: a linear ramp over the first updates of every
+    # later cycle (0 jumps to the peak), and the factor on each cycle's peak.
+    optim.cosine_restart_warmup_steps = 0
+    optim.cosine_cycle_decay = 1.0
+    # Each cycle decays to the next cycle's peak instead of restarting.
+    optim.cosine_continuous = False
     optim.max_norm = 50.0
     optim.grad_accum_steps = 1
 

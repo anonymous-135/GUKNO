@@ -1,30 +1,16 @@
 from __future__ import annotations
 
-from importlib import import_module
-
 from flax import nnx
 
 from baselines.eno import ENO
 from baselines.fno_stepper import FNOStepper
+from baselines.unet_stepper import UNetStepper
 from baselines.hnko import HNKO
+from baselines.kno import KNO
 from examples.utils.problem_specs import ProblemSpec
 from gukno.networks.gukno import GUKNO
-from gukno.networks.igukno import iGUKNO
 from gukno.utils.activation_fns import get_activation_fn
 from gukno.utils.kernel_inits import get_kernel_init
-
-
-GUKNO_LATENT_STATES = {
-    "gukno": "function",
-    "gukno_function": "function",
-    "gukno_vector": "vector",
-    "gukno_combined": "combined",
-    "igukno": "function",
-}
-
-
-def _rngs_or_default(rngs: nnx.Rngs | None) -> nnx.Rngs:
-    return rngs or nnx.Rngs(params=0, dropout=1)
 
 
 def _kwargs(config):
@@ -53,12 +39,16 @@ def _fno_args(arch_config):
         "modes": arch_config.modes,
         "norm" : arch_config.norm,
         "pre_activation": arch_config.pre_activation,
+        "spectral_conv_type": getattr(
+            arch_config,
+            "spectral_conv_type",
+            "standard",
+        ),
     }
     return args
 
 
-def create_fno_stepper(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    rngs = _rngs_or_default(rngs)
+def create_fno_stepper(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs):
     kernel_init = get_kernel_init(arch_config.kernel_init)
     dt = problem_spec.train_dt if getattr(arch_config, "dt", None) is None else arch_config.dt
     return FNOStepper(
@@ -77,8 +67,42 @@ def create_fno_stepper(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs
     )
 
 
-def create_hnko(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    rngs = _rngs_or_default(rngs)
+def create_kno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs):
+    dt = problem_spec.train_dt if getattr(arch_config, "dt", None) is None else arch_config.dt
+    return KNO(
+        spatial_dims=problem_spec.spatial_dims,
+        channels=problem_spec.train_channels,
+        complex_valued=problem_spec.train_complex_valued,
+        operator_size=arch_config.operator_size,
+        modes=arch_config.modes,
+        decompose=arch_config.decompose,
+        linear_type=getattr(arch_config, "linear_type", True),
+        dt=dt,
+        rngs=rngs,
+    )
+
+
+def create_unet_stepper(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs):
+    dt = problem_spec.train_dt if getattr(arch_config, "dt", None) is None else arch_config.dt
+    multipliers = arch_config.channel_multipliers
+    if isinstance(multipliers, str):
+        multipliers = [int(m) for m in multipliers.split(",") if m.strip()]
+    return UNetStepper(
+        temporal_resolution=problem_spec.train_temporal_resolution,
+        spatial_dims=problem_spec.spatial_dims,
+        channels=problem_spec.train_channels,
+        complex_valued=problem_spec.train_complex_valued,
+        hidden_dim=arch_config.hidden_dim,
+        channel_multipliers=tuple(multipliers),
+        blocks_per_level=arch_config.blocks_per_level,
+        norm_groups=arch_config.norm_groups,
+        residual=arch_config.residual,
+        dt=dt,
+        rngs=rngs,
+    )
+
+
+def create_hnko(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs):
     kernel_init = get_kernel_init(arch_config.kernel_init)
     dt = problem_spec.train_dt if getattr(arch_config, "dt", None) is None else arch_config.dt
     return HNKO(
@@ -100,20 +124,13 @@ def create_hnko(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None
     )
 
 
-def _create_gukno_variant(
-    model: str,
-    problem_spec: ProblemSpec,
-    arch_config,
-    *,
-    rngs: nnx.Rngs | None = None,
-):
-    rngs = _rngs_or_default(rngs)
+def create_gukno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs):
     kernel_init = get_kernel_init(arch_config.kernel_init)
     dt = problem_spec.train_dt if getattr(arch_config, "dt", None) is None else arch_config.dt
     dt_koop = getattr(arch_config, "dt_koop", None)
     dt_koop = float("inf") if dt_koop is None else dt_koop
-    latent_state = getattr(arch_config, "latent_state", GUKNO_LATENT_STATES[model])
-    autoencoder_type = getattr(arch_config, "autoencoder_type", "glow" if model == "igukno" else "functional")
+    autoencoder_type = getattr(arch_config, "autoencoder_type", "glow")
+    fno_args = _fno_args(arch_config)
     kwargs = {
         "spatial_dims": problem_spec.spatial_dims,
         "channels": problem_spec.train_channels,
@@ -125,17 +142,43 @@ def _create_gukno_variant(
         "stiefel_method": arch_config.stiefel_method,
         "gram_matrix": arch_config.gram_matrix,
         "kernel_init": kernel_init,
-        "encoder_args": _fno_args(arch_config),
-        "decoder_args": _fno_args(arch_config),
+        "encoder_args": fno_args,
+        "decoder_args": fno_args,
         "eigval_network": getattr(arch_config, "eigval_network", True),
+        "eigval_refresh_mode": getattr(
+            arch_config,
+            "eigval_refresh_mode",
+            "trajectory",
+        ),
+        "eigval_context_mode": getattr(
+            arch_config,
+            "eigval_context_mode",
+            "invariants",
+        ),
         "eigval_network_type": getattr(arch_config, "eigval_network_type", "mlp"),
+        "eigval_num_layers": getattr(arch_config, "eigval_num_layers", 2),
         "eigval_w0": getattr(arch_config, "eigval_w0", 30.0),
         "eigval_w0_initial": getattr(arch_config, "eigval_w0_initial", 30.0),
         "gram_identity_init": getattr(arch_config, "gram_identity_init", True),
+        "gram_trainable": getattr(arch_config, "gram_trainable", True),
         "gram_dense_parameterization": getattr(arch_config, "gram_dense_parameterization", True),
+        "gram_determinant_normalize": getattr(
+            arch_config,
+            "gram_determinant_normalize",
+            False,
+        ),
+        "gram_spectral_normalize": getattr(
+            arch_config,
+            "gram_spectral_normalize",
+            False,
+        ),
+        "gram_spectral_condition_max": getattr(
+            arch_config,
+            "gram_spectral_condition_max",
+            0.0,
+        ),
         "stiefel_dense_parameterization": getattr(arch_config, "stiefel_dense_parameterization", True),
         "rollout_type": getattr(arch_config, "rollout_type", "physical"),
-        "latent_state": latent_state,
         "autoencoder_type": autoencoder_type,
         "norm": getattr(arch_config, "norm", None),
         "rngs": rngs,
@@ -144,84 +187,34 @@ def _create_gukno_variant(
         kwargs["convert_complex_to_real"] = arch_config.convert_complex_to_real
     if problem_spec.train_complex_valued:
         kwargs["complex_valued"] = True
-    if hasattr(arch_config, "autoencoder_args"):
-        autoencoder_args = _kwargs(arch_config.autoencoder_args)
-    else:
-        autoencoder_args = {}
-    if model == "igukno":
+    if autoencoder_type == "glow":
+        autoencoder_args = _kwargs(getattr(arch_config, "autoencoder_args", {}))
         autoencoder_args.setdefault("resolution", problem_spec.train_spatial_discretization)
-    kwargs["autoencoder_args"] = autoencoder_args
-    model_cls = iGUKNO if model == "igukno" else GUKNO
-    return model_cls(arch_config.koopman_dim, **kwargs)
+        kwargs["autoencoder_args"] = autoencoder_args
+    return GUKNO(arch_config.koopman_dim, **kwargs)
 
 
-def create_gukno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    return _create_gukno_variant("gukno", problem_spec, arch_config, rngs=rngs)
-
-
-def create_gukno_function(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    return _create_gukno_variant("gukno_function", problem_spec, arch_config, rngs=rngs)
-
-
-def create_gukno_vector(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    return _create_gukno_variant("gukno_vector", problem_spec, arch_config, rngs=rngs)
-
-
-def create_gukno_combined(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    return _create_gukno_variant("gukno_combined", problem_spec, arch_config, rngs=rngs)
-
-
-def create_igukno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    return _create_gukno_variant("igukno", problem_spec, arch_config, rngs=rngs)
-
-
-def create_gukno2(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
-    if problem_spec.name != "nls":
-        raise ValueError("gukno2 is only configured for the nls problem.")
-    try:
-        module = import_module("gukno.networks.gukno2")
-    except ModuleNotFoundError as exc:
-        raise ValueError(
-            "gukno2 is requested, but gukno.networks.gukno2 is not available in this checkout."
-        ) from exc
-
-    rngs = _rngs_or_default(rngs)
-    kernel_init = get_kernel_init(arch_config.kernel_init)
-    return module.GUKNO(
-        arch_config.koopman_dim,
-        spatial_dims=problem_spec.spatial_dims,
-        channels=problem_spec.train_channels,
-        periodic_bcs=problem_spec.train_periodic_bcs,
-        dropout=arch_config.koopman_dropout,
-        rank=arch_config.koopman_rank,
-        complex_valued=problem_spec.train_complex_valued,
-        convert_complex_to_real=arch_config.convert_complex_to_real,
-        stiefel_method=arch_config.stiefel_method,
-        koopman_matrix=arch_config.koopman_matrix,
-        gram_matrix=arch_config.gram_matrix,
-        kernel_init=kernel_init,
-        encoder_args=_fno_args(arch_config, include_norm=False),
-        decoder_args=_fno_args(arch_config, include_norm=False),
-        pooling_args={
-            "pooling_type": arch_config.pooling_type,
-            "network_type": arch_config.pooling_network_type,
-        },
-        positional_encoding_args={
-            "random_fourier_features": arch_config.random_fourier_features,
-        },
-        temporal_resolution=problem_spec.train_temporal_resolution,
-        rngs=rngs,
-    )
-
-
-def create_eno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None = None):
+def create_eno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs):
     if not problem_spec.eno_supported:
         raise ValueError(f"ENO is not configured for problem '{problem_spec.name}'.")
-    rngs = _rngs_or_default(rngs)
     kernel_init = get_kernel_init(arch_config.kernel_init)
+    # The time window the operator net learns; inference restarts from the last
+    # prediction every window. 0 is the whole training trajectory.
+    window_steps = int(getattr(arch_config, "time_window_steps", 0) or 0)
+    if not 0 <= window_steps < problem_spec.train_temporal_resolution:
+        raise ValueError(
+            "arch.time_window_steps must lie in "
+            f"[0, {problem_spec.train_temporal_resolution - 1}], got {window_steps}."
+        )
+    if window_steps:
+        t_max = window_steps * problem_spec.train_dt
+        temporal_discretization = window_steps + 1
+    else:
+        t_max = problem_spec.t_end_train
+        temporal_discretization = problem_spec.train_temporal_resolution
     return ENO(
         spatial_discretization=problem_spec.train_spatial_discretization,
-        temporal_discretization=problem_spec.train_temporal_resolution,
+        temporal_discretization=temporal_discretization,
         hidden_dim=arch_config.hidden_dim,
         num_layers=arch_config.num_layers,
         spatial_dims=problem_spec.spatial_dims,
@@ -229,11 +222,11 @@ def create_eno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None 
         activation=get_activation_fn(arch_config.activation),
         kernel_init=kernel_init,
         x_domain=[[0.0, length] for length in problem_spec.domain],
-        t_domain=[0.0, problem_spec.t_end_train],
+        t_domain=[0.0, t_max],
         dt=problem_spec.train_dt,
         periodic=problem_spec.train_periodic_bcs,
-        G=arch_config.G,
-        t_max=problem_spec.t_end_train,
+        G=arch_config.G or problem_spec.eno_operator,
+        t_max=t_max,
         rngs=rngs,
     )
 
@@ -241,13 +234,10 @@ def create_eno(problem_spec: ProblemSpec, arch_config, *, rngs: nnx.Rngs | None 
 MODEL_FACTORIES = {
     "eno": create_eno,
     "fno_stepper": create_fno_stepper,
+    "unet_stepper": create_unet_stepper,
     "hnko": create_hnko,
+    "kno": create_kno,
     "gukno": create_gukno,
-    "gukno_function": create_gukno_function,
-    "gukno_vector": create_gukno_vector,
-    "gukno_combined": create_gukno_combined,
-    "igukno": create_igukno,
-    "gukno2": create_gukno2,
 }
 
 

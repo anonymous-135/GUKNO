@@ -4,20 +4,29 @@ import os
 import sys
 from pathlib import Path
 
+# GPU visibility must be configured before Torch and Lightning are imported.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SOURCE_ROOT = PROJECT_ROOT / "src"
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+if str(SOURCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SOURCE_ROOT))
+
+from gukno.utils.device_selection import non_negative_int, select_gpu_from_argv
+
+select_gpu_from_argv(sys.argv[1:])
+
 import lightning as pl
 import torch
 from lightning.pytorch.callbacks import ModelCheckpoint
 from lightning.pytorch.loggers import WandbLogger
 
 
-# Allow imports from the vendored PDE-Transformer package and project root.
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
+# Allow imports from the vendored PDE-Transformer package.
 PDE_TRANSFORMER_ROOT = PROJECT_ROOT / "baselines" / "pde-transformer"
 PDETRANSFORMER_PATCH_SIZE = 4
 PDETRANSFORMER_WINDOW_SIZE = 8
 
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PDE_TRANSFORMER_ROOT) not in sys.path:
     sys.path.insert(0, str(PDE_TRANSFORMER_ROOT))
 
@@ -37,6 +46,7 @@ class PDETransformerDataModule(pl.LightningDataModule):
         steps: int,
         spatial_skips: int,
         temporal_skips: int,
+        seed: int,
         train_split: str,
         val_split: str,
     ):
@@ -46,6 +56,7 @@ class PDETransformerDataModule(pl.LightningDataModule):
         self.steps = steps
         self.spatial_skips = spatial_skips
         self.temporal_skips = temporal_skips
+        self.seed = seed
         self.train_split = train_split
         self.val_split = val_split
 
@@ -57,6 +68,7 @@ class PDETransformerDataModule(pl.LightningDataModule):
             steps=self.steps,
             spatial_skips=self.spatial_skips,
             temporal_skips=self.temporal_skips,
+            seed=self.seed,
         )
 
     @staticmethod
@@ -116,6 +128,18 @@ def parse_args(argv=None):
         help="Dataset name (ce, zk).",
     )
     parser.add_argument("--config", type=str, default="pde_transformer")
+    parser.add_argument(
+        "--seed",
+        type=non_negative_int,
+        default=config.seed,
+        help=f"Random seed for training (default: {config.seed}).",
+    )
+    parser.add_argument(
+        "--gpu",
+        type=non_negative_int,
+        default=None,
+        help="Physical GPU index to expose to this training process.",
+    )
     add_config_args(parser, config)
     args = parser.parse_args(argv)
     update_config_from_args(config, args)
@@ -225,6 +249,7 @@ def main():
         steps=config.steps,
         spatial_skips=config.spatial_skips,
         temporal_skips=config.temporal_skips,
+        seed=config.seed,
         train_split=config.train_split,
         val_split=config.val_split,
     )

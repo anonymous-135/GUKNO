@@ -17,6 +17,8 @@ if __package__ is None or __package__ == "":
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from jax_irk import Dx, Dxx, make_irk_solve
+from examples.zk.conserved_quantities import H as zk_H
+from examples.zk.conserved_quantities import N as zk_N
 from generate_data.generate_ic_truncated_fourier import (
     TruncatedFourierICConfig,
     TruncatedFourierICSampler,
@@ -81,35 +83,33 @@ def _summarize_error_stats(stats: dict[str, dict[str, float]]) -> dict[str, dict
     return summary
 
 
-def _spectral_derivative(u: jax.Array, dx: float, axis: int = -1) -> jax.Array:
-    n = u.shape[axis]
-    shape = [1] * u.ndim
-    shape[axis] = n
-    k = (2 * jnp.pi * jnp.fft.fftfreq(n, d=dx)).reshape(shape)
-    du = jnp.fft.ifft(1j * k * jnp.fft.fft(u, axis=axis), axis=axis)
-    if jnp.issubdtype(u.dtype, jnp.complexfloating):
-        return du
-    return du.real
-
-
 def _update_zk_conserved_quantity_stats(
     stats: dict[str, dict[str, float]],
     trajectories: np.ndarray,
     dx: float,
     dy: float,
+    spatial_order: int = 4,
 ) -> None:
     u = jnp.asarray(trajectories)
     u0 = u[:, 0]
-    u_x = _spectral_derivative(u, dx, axis=-1)
-    u_y = _spectral_derivative(u, dy, axis=-2)
-    u0_x = _spectral_derivative(u0, dx, axis=-1)
-    u0_y = _spectral_derivative(u0, dy, axis=-2)
-    cell_area = dx * dy
-
-    quantity_n = jnp.sum(0.5 * u**2, axis=(-2, -1)) * cell_area
-    quantity_n0 = jnp.sum(0.5 * u0**2, axis=(-2, -1)) * cell_area
-    quantity_h = jnp.sum(0.5 * (u_x**2 + u_y**2) - u**3, axis=(-2, -1)) * cell_area
-    quantity_h0 = jnp.sum(0.5 * (u0_x**2 + u0_y**2) - u0**3, axis=(-2, -1)) * cell_area
+    quantity_n = zk_N(u, dx=dx, dy=dy, axes=(-2, -1))
+    quantity_n0 = zk_N(u0, dx=dx, dy=dy, axes=(-2, -1))
+    quantity_h = zk_H(
+        u,
+        dx=dx,
+        dy=dy,
+        axes=(-2, -1),
+        derivative_order=spatial_order,
+        eta=6.0,
+    )
+    quantity_h0 = zk_H(
+        u0,
+        dx=dx,
+        dy=dy,
+        axes=(-2, -1),
+        derivative_order=spatial_order,
+        eta=6.0,
+    )
 
     _update_error_stats(stats, "N", _relative_conserved_quantity_error(quantity_n, quantity_n0))
     _update_error_stats(stats, "H", _relative_conserved_quantity_error(quantity_h, quantity_h0))
@@ -272,6 +272,7 @@ def generate_zk_array_record(
                     trajectories_np,
                     dx=stored_dx,
                     dy=stored_dy,
+                    spatial_order=spatial_order,
                 )
 
                 for i in range(trajectories_np.shape[0]):
@@ -308,6 +309,7 @@ def generate_zk_array_record(
         "written_samples": written,
         "nx": nx,
         "ny": ny,
+        "eta": 6.0,
         "domain_length": domain_length,
         "cutoff": cutoff,
         "spatial_order": spatial_order,
@@ -333,7 +335,13 @@ def generate_zk_array_record(
         "conserved_quantity_error_metric": "nMSE",
         "conserved_quantity_nMSE": conserved_quantity_errors,
         "conserved_quantity_error_epsilon": 1e-6,
-        "conserved_quantity_hamiltonian_derivative_method": "spectral",
+        "conserved_quantity_evaluation_grid": "stored",
+        "conserved_quantity_derivative_method": "central_difference",
+        "conserved_quantity_derivative_order": spatial_order,
+        "conserved_quantity_hamiltonian_derivative_method": "central_difference",
+        "conserved_quantity_hamiltonian_definition": (
+            "periodic_centered_finite_difference_discrete"
+        ),
     }
     metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
     print(f"Wrote metadata to {metadata_path}")

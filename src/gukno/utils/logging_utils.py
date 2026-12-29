@@ -7,6 +7,8 @@ import sys
 from rich.console import Console
 from rich.logging import RichHandler
 
+from gukno.utils.run_summary import configure_run_summary_logging
+
 
 _CONSOLE: Console | None = None
 
@@ -56,7 +58,13 @@ class _AnsiColorFormatter(logging.Formatter):
         super().__init__(fmt="%(prefix)s %(name)s: %(message)s")
         self._use_color = use_color
 
-    def format(self, record: logging.LogRecord) -> str:
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        """Format one pass, including Rich's direct exception reformat.
+
+        ``RichHandler.emit`` first calls ``Formatter.format`` and then, for
+        records with ``exc_info``, calls ``Formatter.formatMessage`` directly.
+        Injecting the custom field here covers both passes.
+        """
         had_prefix = hasattr(record, "prefix")
         original_prefix = getattr(record, "prefix", None)
 
@@ -66,7 +74,7 @@ class _AnsiColorFormatter(logging.Formatter):
 
         record.prefix = prefix
         try:
-            return super().format(record)
+            return super().formatMessage(record)
         finally:
             if had_prefix:
                 record.prefix = original_prefix
@@ -87,6 +95,7 @@ def configure_logging(level: str = "INFO") -> None:
     """Configure root logging once for gukno CLI runs."""
     root_logger = logging.getLogger()
     _configure_third_party_loggers()
+    configure_run_summary_logging()
 
     if any(getattr(handler, "_gukno_handler", False) for handler in root_logger.handlers):
         root_logger.setLevel(level.upper())

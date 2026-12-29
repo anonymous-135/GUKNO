@@ -3,11 +3,11 @@ import jax.numpy as jnp
 from jax import random
 from flax import nnx
 from flax.nnx.nn import initializers
-from gukno.networks.mlp import MLP
-from gukno.networks.siren import Siren
+from gukno.networks.backbones.mlp import MLP
+from gukno.networks.backbones.siren import Siren
 from gukno.utils.kernel_inits import get_kernel_init
 from .stiefel import StiefelMatrix
-from gukno.networks.fno import FNO
+from gukno.networks.backbones.fno import FNO
 
 default_kernel_init = get_kernel_init("orthogonal")
 default_bias_init = initializers.zeros_init()
@@ -48,7 +48,7 @@ class MLPEigvalNetwork(nnx.Module):
         in_channels,
         out_channels,
         hidden_dim,
-		num_layers=3,
+		num_layers=2,
         spatial_dims=1,
         *,
         rngs,
@@ -81,8 +81,11 @@ class MLPEigvalNetwork(nnx.Module):
         self.spatial_dims = spatial_dims
 
     def __call__(self, y):
-        y_vec = jnp.mean(y, tuple(range(-self.spatial_dims - 1, -1)))
-        eigvals = self.mlp(y_vec)
+        # Spatial aggregation is owned by the latent-state adapter and is
+        # applied by OrthogonalDecompositionMatrix.spectral_context. Keeping
+        # another reduction here removes batch axes for function latents,
+        # and fails outright for 2D inputs after they have been pooled.
+        eigvals = self.mlp(y)
         return eigvals
 
 class SkewSymmetricDecompositionMatrix(nnx.Module):
@@ -103,6 +106,7 @@ class SkewSymmetricDecompositionMatrix(nnx.Module):
 		eigval_network_type="mlp",
 		eigval_w0=30.0,
 		eigval_w0_initial=30.0,
+		eigval_in_channels=None,
 		stiefel_dense_parameterization=True,
 	):
 
@@ -112,7 +116,7 @@ class SkewSymmetricDecompositionMatrix(nnx.Module):
 
 		if eigval_network:
 			self.eigvals = MLPEigvalNetwork(
-				dim,
+				dim if eigval_in_channels is None else eigval_in_channels,
 				self.num_eigvals,
 				self.num_eigvals,
 				num_layers = num_layers,
@@ -147,7 +151,7 @@ class SkewSymmetricDecompositionMatrix(nnx.Module):
 		Since the eigenvalues depend on the input, we here use dummy eigenvalues.
 		"""
 		Q = self.Q.matrix
-		dummy_eigvals = random.uniform(random.key(0), (self.num_eigvals,), minval=-jnp.pi, maxval=jnp.pi)
+		dummy_eigvals = jnp.zeros(self.num_eigvals, dtype=Q.dtype)
 		return mat_multiply(dummy_eigvals, Q) @ Q.T
 
 	@property

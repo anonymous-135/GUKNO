@@ -14,9 +14,16 @@ def nmse(pred, true, axis = -1, method="riemann", dx=None, periodic=True, eps=1e
     return nominator / denominator
 
 def h1_mse(pred, true, axis = -1, method="riemann", dx=None, periodic=True):
-    pred_x = spectral_derivative(pred, dx, axis=axis)
-    true_x = spectral_derivative(true, dx, axis=axis)
-    return mse(pred, true, axis=axis, method=method, dx=dx, periodic=periodic) + mse(pred_x, true_x, axis=axis, method=method, dx=dx, periodic=periodic)
+    """Squared H1 error: ||e||^2 + sum_j ||d_j e||^2 over the spatial axes, with
+    each partial derivative computed spectrally along its own axis."""
+    axes = (axis,) if isinstance(axis, int) else tuple(axis)
+    spacings = dx if isinstance(dx, (tuple, list)) else (dx,) * len(axes)
+    total = mse(pred, true, axis=axis, method=method, dx=dx, periodic=periodic)
+    for ax, d in zip(axes, spacings):
+        pred_x = spectral_derivative(pred, d, axis=ax)
+        true_x = spectral_derivative(true, d, axis=ax)
+        total = total + mse(pred_x, true_x, axis=axis, method=method, dx=dx, periodic=periodic)
+    return total
 
 def h1_nmse(pred, true, axis = -1, method="riemann", dx=None, periodic=True, eps=1e-6):
     nominator = h1_mse(pred, true, axis=axis, method=method, dx=dx)

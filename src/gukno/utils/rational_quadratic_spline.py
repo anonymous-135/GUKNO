@@ -7,7 +7,7 @@ class RationalQuadraticSpline(nnx.Module):
         self.bins = bins
         self.range = range
 
-        self.theta = nnx.Variable(random.normal(nnx.Rngs(2).params(), (3*self.bins-1)))
+        self.theta = nnx.Variable(random.normal(rngs.params(), (3*self.bins-1)))
 
     def setup(self):
         theta_i_w = self.theta[:self.bins]

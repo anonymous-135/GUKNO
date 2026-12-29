@@ -27,7 +27,8 @@ class PositionalEncoding(nnx.Module):
         domain: list[list[float]] | None = None,
         random_fourier_features: bool = False,
         num_fourier_features: int = 16,
-        rngs: nnx.Rngs = nnx.Rngs(0)
+        *,
+        rngs: nnx.Rngs,
         ):
         periodic = True
         self.dims = dims

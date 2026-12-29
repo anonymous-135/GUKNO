@@ -2,6 +2,13 @@ import argparse
 import importlib
 import ml_collections
 
+from gukno.loss_fns.reconstruction import uses_reconstruction
+from gukno.utils.rollout_schedules import (
+    parse_rollout_compositions,
+    parse_rollout_composition_weights,
+    rollout_schedule_label,
+)
+
 _STIEFEL_ARCH_METHODS = {"exp", "cayley", "muon", "pogo"}
 
 def str2bool(v):
@@ -160,6 +167,107 @@ def _normalize_shared_autoencoder_arch(
                 arch[args_name][key] = arch[key]
 
 
+def _normalize_ema_loss_config(
+    config: ml_collections.ConfigDict,
+    overridden_keys: set[str],
+    original_values: dict[str, object],
+):
+    """Normalize legacy FAE EMA targets to their stop-gradient behavior."""
+    del overridden_keys, original_values
+
+    if "loss_fn" not in config:
+        return
+    loss_fn = config.loss_fn
+    if bool(getattr(loss_fn, "latent_ema_encoder", False)):
+        loss_fn.latent_stop_gradient = True
+
+
+def _normalize_rollout_loss_weights(
+    config: ml_collections.ConfigDict,
+    overridden_keys: set[str],
+    original_values: dict[str, object],
+):
+    """Materialize per-path weights from objective and rollout fractions."""
+    del overridden_keys, original_values
+
+    if "loss_fn" not in config:
+        return
+    loss_fn = config.loss_fn
+    required_fields = {
+        "rollout_path_weights",
+        "physical_prediction_weight",
+        "koopman_prediction_weight",
+    }
+    if not required_fields <= set(loss_fn):
+        return
+
+    sampling_policy = str(
+        getattr(loss_fn, "rollout_sampling_policy", "fixed")
+    ).lower()
+    physical_weight = float(loss_fn.physical_prediction_weight)
+    koopman_weight = float(loss_fn.koopman_prediction_weight)
+    if physical_weight < 0.0 or koopman_weight < 0.0:
+        raise ValueError(
+            "Physical and Koopman prediction weights must be non-negative."
+        )
+    include_fixed_paths = sampling_policy.endswith("_plus_fixed")
+    if sampling_policy != "fixed" and not include_fixed_paths:
+        loss_fn.weights = ml_collections.ConfigDict(
+            {
+                "physical_prediction_loss_random_path": physical_weight,
+                "koopman_prediction_loss_random_path": koopman_weight,
+            }
+        )
+        return
+
+    total_steps = int(loss_fn.koopman_steps) * int(loss_fn.repeat_steps)
+    schedules = parse_rollout_compositions(
+        loss_fn.rollout_paths,
+        total_steps=total_steps,
+    )
+    if include_fixed_paths and not schedules:
+        raise ValueError(
+            f"{sampling_policy} requires one or more fixed rollout paths."
+        )
+    if not schedules and sampling_policy == "fixed":
+        schedules = ((total_steps,),)
+        stepwise = (1,) * total_steps
+        if stepwise != schedules[0]:
+            schedules += (stepwise,)
+    path_weights = parse_rollout_composition_weights(
+        loss_fn.rollout_path_weights,
+        num_schedules=len(schedules) + int(include_fixed_paths),
+    )
+    materialized = {}
+    if include_fixed_paths:
+        random_path_weight, *fixed_path_weights = path_weights
+        materialized["physical_prediction_loss_random_path"] = (
+            physical_weight * random_path_weight
+        )
+        materialized["koopman_prediction_loss_random_path"] = (
+            koopman_weight * random_path_weight
+        )
+    else:
+        fixed_path_weights = path_weights
+    for schedule, path_weight in zip(
+        schedules,
+        fixed_path_weights,
+        strict=True,
+    ):
+        label = rollout_schedule_label(schedule)
+        materialized[f"physical_prediction_loss_path_{label}"] = (
+            physical_weight * path_weight
+        )
+        materialized[f"koopman_prediction_loss_path_{label}"] = (
+            koopman_weight * path_weight
+        )
+    if uses_reconstruction(config):
+        materialized["autoencoder_loss"] = float(
+            getattr(loss_fn, "autoencoder_loss_weight", 1.0)
+        )
+    loss_fn.weights = ml_collections.ConfigDict(materialized)
+
+
 def update_config_from_args(config: ml_collections.ConfigDict, args: argparse.Namespace):
     """
     Updates the config object based on the parsed arguments.
@@ -199,6 +307,8 @@ def update_config_from_args(config: ml_collections.ConfigDict, args: argparse.Na
 
     _normalize_stiefel_config(config, overridden_keys, original_values)
     _normalize_shared_autoencoder_arch(config, overridden_keys, original_values)
+    _normalize_ema_loss_config(config, overridden_keys, original_values)
+    _normalize_rollout_loss_weights(config, overridden_keys, original_values)
 
     if args_dict.get("count_params", False):
         config.training.count_params = True

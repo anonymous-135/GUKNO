@@ -1,4 +1,4 @@
-from configs.igukno_additive_coupling import get_config as get_base_config
+from configs.gukno import get_config as get_base_config
 
 def get_config():
     """Get the default hyperparameter configuration."""

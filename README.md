@@ -1,144 +1,116 @@
-# GUKNO (G-unitary Koopman neural operator)
+<div align="center">
 
-The model is implemented using <img src="https://docs.jax.dev/en/latest/_static/jax_logo_250px.png" width="15">JAX and <img src="https://flax.readthedocs.io/en/stable/_static/flax.png" width="15">Flax NNX.
+# GUKNO
 
-## Repository layout
+**Koopman neural operators with structure-preserving latent evolution**
 
-```
-.
-├── src/gukno/                 # importable Python package
-│   ├── matrices/              # Stiefel, unitary/orthogonal, Cholesky, skew structures
-│   ├── networks/              # GUKNO, iGUKNO, FNO blocks, autoencoders, embeddings
-│   ├── loss_fns/              # loss functions for GUKNO and related models
-│   ├── training/              # shared training loop
-│   └── utils/                 # optimizers, checkpointing, schedulers, metrics, plotting
-├── configs/                   # ml_collections configs and ablations
-│   └── ablations/
-├── examples/                  # experiment entrypoints and problem-specific utilities
-│   ├── train.py               # universal training entrypoint
-│   ├── ce/                    # Compressible Euler dataloaders/statistics
-│   ├── kdv/                   # Korteweg-de Vries dataloaders/statistics
-│   ├── nls/                   # Nonlinear Schrodinger dataloaders/statistics
-│   ├── sw/                    # Shallow Water dataloaders/statistics
-│   ├── zk/                    # Zakharov-Kuznetsov dataloaders/statistics
-│   └── utils/                 # argument parsing, model factories, evaluation helpers
-├── baselines/                 # baseline model implementations and losses
-├── generate_data/             # PDE dataset generation scripts
-├── data/                      # local datasets, ignored by git
-├── models/                    # saved model artifacts, ignored by git
-├── outputs/                   # generated run outputs, ignored by git
-├── docs/                      # repository notes
-├── pyproject.toml             # package metadata, dependencies, CLI scripts
-├── uv.lock                    # locked uv environment
-└── README.md
-```
+[![Data](https://img.shields.io/badge/data-10.5281%2Fzenodo.25494720-1f6feb)](https://doi.org/10.5281/zenodo.25494720)
+[![Python](https://img.shields.io/badge/python-3.12-3776ab?logo=python&logoColor=white)](pyproject.toml)
+[![License](https://img.shields.io/badge/license-MIT-2da44e)](LICENSE)
 
-### Experiment layout
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/predictions_dark.webp">
+  <img src="docs/figures/predictions_light.webp" width="100%" alt="Animated GUKNO predictions and reference solutions for the KdV, NLS (real and imaginary part) and ZK equations">
+</picture>
 
-Training is launched through one shared script, either directly or via the CLI shortcuts in `pyproject.toml`:
+<sub>Predictions from the initial state alone, for an unseen test trajectory. Dashed: reference solution.<br>
+Trained on 64 points per axis; shown at 512 (KdV, NLS) and 128 × 128 (ZK).</sub>
 
-```bash
-uv run <problem> <model> [options]
-```
+</div>
 
-Supported problems are `kdv`, `nls`, `zk`. Supported model names include `gukno`, `igukno`, `fno_stepper`, `hnko`, `eno`, and `pdetransformer` (only for 2D problems).
+The **G-unitary Koopman neural operator** (GUKNO) is a learned time integrator for
+measure-preserving PDEs, such as Hamiltonian ones. It is written in
+[JAX](https://docs.jax.dev) and [Flax NNX](https://flax.readthedocs.io).
 
-Keep source code and configs in version control. Keep datasets and generated artifacts such as checkpoints, plots, tables, wandb logs, and saved model files in gitignored output directories.
+1. **Lift:** an injective neural operator maps the state to latent functions.
+2. **Evolve:** one *G*-unitary Koopman matrix advances them to any time *t*, pointwise in space.
+3. **Project:** a left inverse maps back to the state.
+
+Each evolution step conserves the *G*-norm of the latent state at every point in space.
+The model is continuous in time and can be evaluated on grids it was not trained on.
 
 ## Installation
 
-If you only want to use GUKNO as a Python library in your own project, first install uv, then run
-```bash
-uv add git+https://github.com/anonymous-135/GUKNO.git # to be updated
-```
-(you may also use pip).
-
-This installs the package from `src/gukno`. It does not provide a local research workspace with the repository `examples/` and `data/` directories laid out for running the paper scripts.
-
-If you want to run the provided training scripts from `examples/`, clone the repository instead:
+With [uv](https://docs.astral.sh/uv/):
 
 ```bash
-git clone https://github.com/anonymous-135/GUKNO.git # to be updated
+git clone https://github.com/anonymous-135/GUKNO.git
 cd GUKNO
 uv sync
 ```
 
-Then keep datasets under `data/` and run experiments from the repository root.
+To use only the model in your own project (Python 3.12.9):
+`uv add git+https://github.com/anonymous-135/GUKNO.git`.
 
 ## Quickstart
 
 ```python
 import jax.numpy as jnp
-from jax import random
 from flax import nnx
+from jax import random
 from gukno import GUKNO
 
-rngs = nnx.Rngs(params=0, dropout=1)
-model = GUKNO(
-    koopman_dim=84,
-    spatial_dims=1,
-    channels=1,
-    rngs=rngs,
-)
+model = GUKNO(koopman_dim=64, spatial_dims=1, channels=1, dt=1 / 64, rngs=nnx.Rngs(0))
 model.eval()
 
-u0 = random.normal(random.key(0), (1, 64, 1))
-```
-There are two distinct ways of genereating predictions with GUKNO.
-The first way is to use the equidistant time step prediction.
-The koopman_steps argument specifies how many steps to apply the Koopman operator before decoding,
-and the repeat_steps argument specifies how many times to repeat this process.
-The argument dt specifies the time step between each application of the Koopman operator.
-If the temporal domain is equispaced, this method is preferred as it is more efficient.
-```python
-prediction1 = model(u0, koopman_steps=4, repeat_steps=2, dt = 1.) # shape (1, 8, 64, 1)
-```
-The second way is to use the inference method, which does not assume that the temporal domain is equispaced, and can therefore be used for arbitrary time points.
-```python
-prediction2 = model.inference(u0, t = random.uniform(random.key(0), (10,)))
-```
-When the temporal domain is equispaced, the two methods should give the same result.
-The optional argument dt_koop specifies the maximum time step one can take in the latent space, i.e. `dt_koop = dt * koopman_steps`.
-```python
-prediction3 = model.inference(u0, t = jnp.arange(1, 9, dtype=jnp.float32), dt_koop = 4.)
-assert jnp.allclose(prediction1, prediction3)
+u0 = random.normal(random.key(0), (1, 64, 1))  # (batch, space, channels)
+
+# Equal time steps: 2 blocks of 4 steps of length dt
+u = model(u0, koopman_steps=4, repeat_steps=2)  # (1, 8, 64, 1)
+
+# Any times
+u = model.inference(u0, t=jnp.array([0.01, 0.05, 0.3]))  # (1, 3, 64, 1)
 ```
 
-## Examples
+## Reproducing the experiments
 
-To run the examples, you should first clone this repository.
+**1. Download the data.** The [datasets](https://doi.org/10.5281/zenodo.25494720) cover three equations:
 
-### Download datasets
-
-The data generated for this paper (1D Nonlinear Schrödinger, Korteweg—de Vries and Zakharov—Kuznetsov) is publicly available at https://doi.org/10.5281/zenodo.19974502.
-Download the data and place it in the same folder as the repository:
+| | Equation | Space | Download |
+| --- | --- | --- | --- |
+| `kdv` | Korteweg–de Vries | 1D | 0.3 GB |
+| `nls` | Nonlinear Schrödinger (complex) | 1D | 0.6 GB |
+| `zk` | Zakharov–Kuznetsov | 2D | 56 GB |
 
 ```bash
-bash download_data.sh --kdv --nls --zk
+bash download_data.sh --kdv --nls   # add --zk for the 2D data
 ```
 
-### Download model weights
+To generate the data yourself, install the solver
+[jax-irk](https://github.com/anonymous-135/jax-irk) and run the scripts in
+[`generate_data/`](generate_data).
 
-Instructions coming.
-
-### Training models
-
-All experiments from the paper live in `examples/`.
-
-To run them as documented below, use a cloned repository, with data placed in the `data/` directory.
-
-From the repository root, run:
+**2. Train a model** with `uv run <problem> <model>`:
 
 ```bash
-uv run <problem> <model>
+uv run kdv gukno --seed 0 --gpu 0
 ```
 
-To view possible configurations, you can add the argument `--help`.
+The baselines are `fno_stepper`, `hnko`, `kno`, `eno` and `unet_stepper`. Add `--help` to see all options.
 
-### Evaluating on pretrained models
+**3. Load it.** Trained models are saved in `models/` as safetensors files:
 
-Instructions coming.
+```python
+from examples.utils.model_io import load_model_export
+
+model = load_model_export("models/<name>.json")
+```
+
+See [model weights and precision](docs/model-weights.md) for the file format and for
+exporting a model that runs with JAX alone.
+
+## Repository
+
+| | |
+| --- | --- |
+| [`src/gukno/`](src/gukno) | The model, losses and training loop |
+| [`baselines/`](baselines) | FNO, HNKO, KNO, ENO, U-Net and PDE-Transformer |
+| [`configs/`](configs) | Model configurations and ablations |
+| [`examples/`](examples) | Training, data loading and evaluation |
+| [`generate_data/`](generate_data) | Numerical solvers behind the datasets |
+| [`scripts/`](scripts) | Baseline sweeps, evaluation, model export and the animation above |
 
 ## License
 
-The project is licensed under the MIT License (see `LICENSE`).
+The code is released under the [MIT License](LICENSE), and the datasets under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

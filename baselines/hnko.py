@@ -4,11 +4,12 @@ import jax
 import jax.numpy as jnp
 from jax import random
 from gukno.utils.complex_real_conversion import complex_to_real, real_to_complex
-from gukno.networks.mlp import MLP
-from gukno.networks.autoencoder import AutoEncoder
+from gukno.networks.backbones.mlp import MLP
+from gukno.networks.autoencoders.base import AutoEncoder
 from gukno.matrices.stiefel import StiefelMatrix
 import math
 from gukno.utils.kernel_inits import get_kernel_init
+from gukno.utils.resample import resample_spatial
 from jax.lax import stop_gradient
 from functools import partial
 
@@ -104,71 +105,13 @@ class HNKO(nnx.Module):
         self.koopman_steps = koopman_steps
         self.periodic = periodic
 
-    def _resample_spatial(self, u, spatial_discretization, interpolation_method="akima"):
-        spatial_shape = tuple(u.shape[1:-1])
-        target_shape = tuple(spatial_discretization)
-        if spatial_shape == target_shape:
-            return u
-
-        if len(target_shape) != self.spatial_dims:
-            raise ValueError(
-                f"Expected {self.spatial_dims} spatial dimensions, got target shape {target_shape}."
-            )
-
-        values = jnp.moveaxis(u, tuple(range(1, 1 + self.spatial_dims)), tuple(range(self.spatial_dims)))
-
-        if self.spatial_dims == 1:
-            x = jnp.linspace(0.0, 1.0, spatial_shape[0])
-            xq = jnp.linspace(0.0, 1.0, target_shape[0])
-            values = interpax.interp1d(
-                xq,
-                x,
-                values,
-                method=interpolation_method,
-                extrap=True,
-            )
-        elif self.spatial_dims == 2:
-            x = jnp.linspace(0.0, 1.0, spatial_shape[0])
-            y = jnp.linspace(0.0, 1.0, spatial_shape[1])
-            xq, yq = jnp.meshgrid(
-                jnp.linspace(0.0, 1.0, target_shape[0]),
-                jnp.linspace(0.0, 1.0, target_shape[1]),
-                indexing="ij",
-            )
-            values = interpax.interp2d(
-                xq.ravel(),
-                yq.ravel(),
-                x,
-                y,
-                values,
-                method=interpolation_method,
-                extrap=True,
-            ).reshape(*target_shape, *values.shape[2:])
-        elif self.spatial_dims == 3:
-            x = jnp.linspace(0.0, 1.0, spatial_shape[0])
-            y = jnp.linspace(0.0, 1.0, spatial_shape[1])
-            z = jnp.linspace(0.0, 1.0, spatial_shape[2])
-            xq, yq, zq = jnp.meshgrid(
-                jnp.linspace(0.0, 1.0, target_shape[0]),
-                jnp.linspace(0.0, 1.0, target_shape[1]),
-                jnp.linspace(0.0, 1.0, target_shape[2]),
-                indexing="ij",
-            )
-            values = interpax.interp3d(
-                xq.ravel(),
-                yq.ravel(),
-                zq.ravel(),
-                x,
-                y,
-                z,
-                values,
-                method=interpolation_method,
-                extrap=True,
-            ).reshape(*target_shape, *values.shape[3:])
-        else:
-            raise ValueError(f"Unsupported spatial_dims={self.spatial_dims}.")
-
-        return jnp.moveaxis(values, tuple(range(self.spatial_dims)), tuple(range(1, 1 + self.spatial_dims)))
+    def _resample_spatial(self, u, spatial_discretization, interpolation_method="linear"):
+        return resample_spatial(
+            u,
+            tuple(spatial_discretization),
+            periodic=self.periodic,
+            method=interpolation_method,
+        )
 
     def _scan_step(self, u_0, should_stop_gradient, koopman_steps=4, sow = True):
         u_0 = jax.lax.select(should_stop_gradient, stop_gradient(u_0), u_0)

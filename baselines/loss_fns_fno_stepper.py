@@ -1,5 +1,4 @@
 import jax.numpy as jnp
-from flax import nnx
 from gukno.utils.error_metrics import nmse, mse
 
 def get_loss_fn(config):
@@ -20,7 +19,7 @@ def get_loss_fn(config):
 
     loss_weights = {"u_loss": configured_weight("u_loss")}
 
-    def loss_fn(model, batch, rng=nnx.Rngs(0)):
+    def loss_fn(model, batch, rng):
         u_0, u_traj = batch
 
         u_pred = model(u_0, steps=num_steps, backprop_steps=backprop_steps)

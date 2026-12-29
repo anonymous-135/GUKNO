@@ -1,11 +1,18 @@
 if __name__ == "__main__":
+    import argparse
     import jax.numpy as jnp
     from dataloaders import get_dataloaders
+    from gukno.utils.device_selection import non_negative_int
     from tqdm import tqdm
+
+    parser = argparse.ArgumentParser(description="Compute CE training-set statistics.")
+    parser.add_argument("--seed", type=non_negative_int, default=0)
+    args = parser.parse_args()
 
     train_loader = get_dataloaders(
         split="train",
         batch_size=2,
+        seed=args.seed,
         mean=[0.0,0.0,0.0,0.0],
         std = [1.0,1.0,1.0,1.0],
         sample_timepoints=False,

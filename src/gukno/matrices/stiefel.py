@@ -11,6 +11,46 @@ from .skew_symmetric import SkewSymmetricMatrix
 logger = logging.getLogger(__name__)
 
 
+STIEFEL_PROJECTION_METHODS = frozenset({"taylor_degree2"})
+
+
+def project_to_stiefel(
+    matrix: jnp.ndarray,
+    *,
+    method: str = "taylor_degree2",
+    iterations: int = 1,
+) -> jnp.ndarray:
+    """Project a tall matrix toward the column-Stiefel manifold.
+
+    The degree-2 Taylor polynomial approximates ``(X^H X)^(-1/2)`` around
+    the identity. It is intended as a cheap cleanup for matrices that are
+    already kept close to the manifold by a Stiefel optimizer.
+    """
+    if method not in STIEFEL_PROJECTION_METHODS:
+        raise ValueError(
+            f"Unsupported Stiefel projection method {method!r}. Expected one "
+            f"of: {sorted(STIEFEL_PROJECTION_METHODS)}."
+        )
+    if iterations < 1:
+        raise ValueError("Stiefel projection iterations must be positive.")
+    if matrix.ndim != 2:
+        raise ValueError("Stiefel projection requires a rank-2 matrix.")
+    if matrix.shape[0] < matrix.shape[1]:
+        raise ValueError("Stiefel projection requires a tall or square matrix.")
+
+    with jax.default_matmul_precision("highest"):
+        identity = jnp.eye(matrix.shape[1], dtype=matrix.dtype)
+        projected = matrix
+        for _ in range(iterations):
+            gram_error = projected.conj().T @ projected - identity
+            # Horner form of I - 1/2 Z + 3/8 Z^2, where Z = X^H X - I.
+            inverse_sqrt = identity + gram_error @ (
+                -0.5 * identity + 0.375 * gram_error
+            )
+            projected = projected @ inverse_sqrt
+    return projected
+
+
 
 orthogonal_init = jax.nn.initializers.orthogonal()
 
@@ -144,6 +184,7 @@ class StiefelBase(nnx.Module):
             *,
             rngs,
             param_dtype=jnp.float32,
+            trainable=True,
             ):
         assert d_in <= d_out
         self.d_in = d_in
@@ -151,7 +192,7 @@ class StiefelBase(nnx.Module):
 
         # Initialize as a (d_out, d_in) semi-orthogonal matrix on St(d_in, d_out)
         Q = orthogonal_init(rngs.params(), (d_out, d_in), param_dtype)
-        self.stiefel = nnx.Param(Q)
+        self.stiefel = nnx.Param(Q) if trainable else nnx.Variable(Q)
 
     @property
     def matrix(self):
@@ -167,6 +208,59 @@ class StiefelBase(nnx.Module):
         #the optimizer keeps the matrix on the manifold
         pass
 
+    def project(self, *, method="taylor_degree2", iterations=1):
+        self.stiefel[...] = project_to_stiefel(
+            self.stiefel[...],
+            method=method,
+            iterations=iterations,
+        )
+
+
+def count_direct_stiefel_matrices(module: nnx.Module) -> int:
+    """Count directly parameterized Stiefel matrices in an NNX graph."""
+    return sum(
+        isinstance(node, StiefelBase)
+        for _, node in nnx.iter_graph(module)
+    )
+
+
+_project_to_stiefel_jit = jax.jit(
+    project_to_stiefel,
+    static_argnames=("method", "iterations"),
+)
+
+
+def project_stiefel_matrices(
+    module: nnx.Module,
+    method: str = "taylor_degree2",
+    iterations: int = 1,
+) -> None:
+    """Project direct Stiefel matrices without tracing unrelated model state.
+
+    JIT-compiling this function as an NNX graph transform makes every model
+    variable an input/output of the projection executable. Large rollout
+    models can then produce enormous buffer schedules even though the actual
+    matrices are small. Compile only the pure rank-2 array operation instead.
+    """
+    projected_values = []
+    nodes = []
+    for _, node in nnx.iter_graph(module):
+        if isinstance(node, StiefelBase):
+            nodes.append(node)
+            projected_values.append(
+                _project_to_stiefel_jit(
+                    node.stiefel[...],
+                    method=method,
+                    iterations=iterations,
+                )
+            )
+
+    # Surface projection errors at their source and avoid handing Orbax a
+    # pending whole-device computation when it snapshots the model.
+    jax.block_until_ready(projected_values)
+    for node, projected in zip(nodes, projected_values, strict=True):
+        node.stiefel[...] = projected
+
 
 class StiefelMatrix(nnx.Module):
     def __init__(
@@ -178,6 +272,7 @@ class StiefelMatrix(nnx.Module):
             rngs,
             param_dtype=jnp.float32,
             dense_parameterization=True,
+            trainable=True,
         ):
 
         assert d_in <= d_out, "d_in must be less than or equal to d_out"
@@ -186,7 +281,15 @@ class StiefelMatrix(nnx.Module):
 
         logger.info("Stiefel matrix using method: %s", method)
 
-        if method == "exp":
+        if not trainable:
+            self.q = StiefelBase(
+                d_in,
+                d_out,
+                rngs=rngs,
+                param_dtype=param_dtype,
+                trainable=False,
+            )
+        elif method == "exp":
             self.q = StiefelExp(
                 d_in,
                 d_out,

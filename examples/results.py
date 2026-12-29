@@ -20,8 +20,14 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from examples.utils.evaluation import evaluate_model, make_dataloader, make_eval_time, predict_model
-from examples.utils.model_ids import NETWORK_PREFIXES, model_path_from_id, parse_model_id
+from examples.utils.model_ids import (
+    NETWORK_PREFIXES,
+    model_path_from_id,
+    parse_model_id,
+    saved_model_ids,
+)
 from examples.utils.problem_specs import PROBLEM_SPECS, ProblemSpec, get_problem_spec
+from gukno.utils.device_selection import non_negative_int
 from gukno.utils.plotting import plot_error_metrics, plot_predictions
 
 
@@ -29,13 +35,10 @@ DISPLAY_NAMES = {
     "eno": "ENO",
     "fno_continuous": "FNO",
     "fno_stepper": "FNO Stepper",
+    "unet_stepper": "U-Net Stepper",
     "hnko": "HNKO",
+    "kno": "KNO",
     "gukno": "GUKNO",
-    "gukno_function": "GUKNO Function",
-    "gukno_vector": "GUKNO Vector",
-    "gukno_combined": "GUKNO Combined",
-    "igukno": "iGUKNO",
-    "gukno2": "GUKNO2",
     "pdetransformer": "PDETransformer",
 }
 NETWORK_ALIASES = {
@@ -136,10 +139,9 @@ def _resolve_model_specs(args) -> list[tuple[str, str, Path]]:
             if network == "pdetransformer":
                 matched_ids = _discover_pdetransformer_model_ids(args.problem)
             else:
-                matched_ids = [
-                    path.stem
-                    for path in sorted((PROJECT_ROOT / "models").glob(f"{network}_{args.problem}_*.pkl"))
-                ]
+                matched_ids = saved_model_ids(
+                    PROJECT_ROOT, f"{network}_{args.problem}_*"
+                )
             if not matched_ids:
                 raise ValueError(
                     f"'{model_or_network}' is neither a model id nor a network with saved "
@@ -153,8 +155,7 @@ def _resolve_model_specs(args) -> list[tuple[str, str, Path]]:
                 model_ids.extend(_discover_pdetransformer_model_ids(args.problem))
             else:
                 model_ids.extend(
-                    path.stem
-                    for path in sorted((PROJECT_ROOT / "models").glob(f"{network}_{args.problem}_*.pkl"))
+                    saved_model_ids(PROJECT_ROOT, f"{network}_{args.problem}_*")
                 )
 
     if not model_ids:
@@ -189,11 +190,26 @@ def _load_model(network: str, path: Path):
 
         return load_lightning_module(path)
 
+    if path.suffix == ".json":
+        from examples.utils.model_io import load_model_export
+
+        # Fails if the reference predictions are not reproduced.
+        return load_model_export(path)
+
     with path.open("rb") as fh:
         model = cloudpickle.load(fh)
     if hasattr(model, "eval"):
         model.eval()
     return model
+
+
+def _batch_size(args) -> int:
+    if args.batch_size is not None:
+        return args.batch_size
+    # One ZK high-resolution trajectory is about 0.54 GB.
+    if (args.problem, args.split) == ("zk", "highdef_test"):
+        return 1
+    return 15
 
 
 def _make_loader_args(args, models: list[tuple[str, str, Path]] | None = None):
@@ -216,11 +232,11 @@ def _make_loader_args(args, models: list[tuple[str, str, Path]] | None = None):
     return {
         "problem": args.problem,
         "split": args.split,
-        "batch_size": args.batch_size,
+        "batch_size": _batch_size(args),
         "steps": _parse_steps(args.steps),
         "spatial_skips": spatial_skips,
         "temporal_skips": temporal_skips,
-        "autotune": not args.no_autotune,
+        "seed": args.seed,
     }
 
 
@@ -402,12 +418,17 @@ def add_common_args(parser):
         default="validation",
         choices=["train", "validation", "long_test", "highdef_test"],
     )
-    parser.add_argument("--batch_size", type=int, default=15)
+    parser.add_argument(
+        "--batch_size",
+        type=int,
+        default=None,
+        help="Evaluation batch size (default: 15, or 1 for ZK highdef_test).",
+    )
     parser.add_argument("--steps", default=None, help="Dataloader target length, or 'all'.")
     parser.add_argument("--spatial_skips", type=int, default=None)
     parser.add_argument("--temporal_skips", type=int, default=None)
     parser.add_argument("--max_batches", type=int, default=None)
-    parser.add_argument("--no_autotune", action="store_true")
+    parser.add_argument("--seed", type=non_negative_int, default=0)
     parser.add_argument("--no_tqdm", action="store_true", help="Disable tqdm progress bars.")
     parser.add_argument(
         "--use_tqdm",

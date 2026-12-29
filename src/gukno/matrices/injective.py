@@ -1,5 +1,4 @@
 from flax import nnx
-from jax.lax.linalg import triangular_solve
 from .cholesky import CholeskyMatrix
 from .stiefel import StiefelMatrix
 import jax.numpy as jnp
@@ -10,10 +9,34 @@ class InjectiveMatrix(nnx.Module):
     A left-invertible layer, parametrized through a QR decomposition.
     The decoding is equivalent to applying the pseudo-inverse of the matrix. 
     """
-    def __init__(self, d_in, d_out, *, rngs, **kwargs):
+    def __init__(
+        self,
+        d_in,
+        d_out,
+        *,
+        rngs,
+        trainable=False,
+        method="cayley",
+        dense_parameterization=True,
+        **kwargs,
+    ):
         assert d_in <= d_out, "LeftInvertible requires d_in <= d_out"
-        self.Q = StiefelMatrix(d_in, d_out, rngs=rngs, **kwargs)
-        self.R = CholeskyMatrix(d_in, rngs=rngs, **kwargs)
+        self.Q = StiefelMatrix(
+            d_in,
+            d_out,
+            rngs=rngs,
+            trainable=trainable,
+            method=method,
+            dense_parameterization=dense_parameterization,
+            **kwargs,
+        )
+        self.R = CholeskyMatrix(
+            d_in,
+            rngs=rngs,
+            trainable=trainable,
+            dense_parameterization=dense_parameterization,
+            **kwargs,
+        )
 
     def __call__(self, x, ldj=0., decode=False, return_ldj=False):
         if decode:
@@ -31,22 +54,17 @@ class InjectiveMatrix(nnx.Module):
         return self.Q.encode(self.R(x))
 
     def decode(self, y):
-        L = self.R.matrix # lower triangular
-        m = L.shape[0]
-        B = self.Q.decode(y) @ L.T
+        """Apply the exact row-vector left inverse of the injective map.
 
-        # two triangular solves
-        return triangular_solve(
-            L, 
-            triangular_solve(
-                L,
-                B.reshape(-1, m), # flatten batch dims
-                transpose_a=True,
-                lower=True,
-                ),
-            conjugate_a=True,
-            lower=True,
-            ).reshape(B.shape) # restore batch dims
+        Encoding gives ``y = (x @ L) @ Q.T``.  Because ``Q`` has orthonormal
+        columns, ``Q.decode(y) = x @ L``; recovering ``x`` therefore requires
+        the right triangular solve ``x @ L = projected``.  In particular, no
+        conjugation is appropriate here.  The previous normal-equation solve
+        happened to agree for real factors but was incorrect once a complex
+        Cholesky factor acquired nonzero off-diagonal entries.
+        """
+        projected = self.Q.decode(y)
+        return self.R.decode(projected)
     
     def encode_and_ldj(self, x, ldj):
         x = self.encode(x)

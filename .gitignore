@@ -35,8 +35,7 @@ examples/**/models/
 examples/**/results/predictions/
 examples/tables/
 
-# Temporary scripts/tests
-tests/
+# Temporary scripts
 jax-irk/
 logs/
 run.log
@@ -45,7 +44,6 @@ baselines/HNKO-Learning-Hamiltonian-neural-Koopman-operator/
 baselines/pde-transformer/
 baselines/poseidon/
 FINDINGS.md
-AGENTS.md
 CONTEXT.md
 TUNING.md
 results.tsv

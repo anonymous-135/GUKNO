@@ -13,9 +13,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+from gukno.utils.device_selection import non_negative_int
+
 # PROJECT_ROOT should point to the repository root (one level above examples/)
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PDETRANSFORMER_CHECKPOINT_ROOT = PROJECT_ROOT / "baselines" / "checkpoints" / "pdetransformer"
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from examples.utils.model_ids import saved_model_ids  # noqa: E402
 
 # Problems supported by the repository
 PROBLEMS = ["ce", "kdv", "nls", "sw", "zk"]
@@ -27,12 +33,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Generate results for a PDE problem.")
     parser.add_argument("--problem", required=True, choices=PROBLEMS)
     parser.add_argument("--split", default="validation", choices=["train", "validation", "long_test", "highdef_test"])
-    parser.add_argument("--batch_size", type=int, default=15)
+    parser.add_argument("--batch_size", type=int, default=None)
     parser.add_argument("--steps", default=None, help="Dataloader target length, or 'all'.")
     parser.add_argument("--spatial_skips", type=int, default=None)
     parser.add_argument("--temporal_skips", type=int, default=None)
     parser.add_argument("--max_batches", type=int, default=None)
-    parser.add_argument("--no_autotune", action="store_true")
+    parser.add_argument("--seed", type=non_negative_int, default=0)
     parser.add_argument("--no_tqdm", action="store_true", help="Disable tqdm progress bars.")
     parser.add_argument("--use_tqdm", action="store_false", dest="no_tqdm", help="Deprecated: tqdm is enabled by default; use --no_tqdm to disable.")
 
@@ -55,7 +61,6 @@ def build_parser() -> argparse.ArgumentParser:
 def _model_names_for_problem(problem: str) -> list[str]:
     names = [
         f"gukno_{problem}_final",
-        f"igukno_{problem}_final",
         f"fno_stepper_{problem}_final",
         f"hnko_{problem}_final",
         f"eno_{problem}_final",
@@ -69,10 +74,9 @@ def _check_models_for_problem(problem: str) -> list[str]:
     models_dir = PROJECT_ROOT / "models"
     existing = []
 
-    # First, discover any .pkl models matching the pattern *_{problem}_*.pkl
+    # First, discover saved models matching the pattern *_{problem}_*
     if models_dir.exists():
-        for path in sorted(models_dir.glob(f"*_{problem}_*.pkl")):
-            existing.append(path.stem)
+        existing.extend(saved_model_ids(PROJECT_ROOT, f"*_{problem}_*"))
 
     # Next, discover PDETransformer checkpoint runs (each run is a directory)
     if PDETRANSFORMER_CHECKPOINT_ROOT.exists():
@@ -94,7 +98,7 @@ def _build_common_args(args: argparse.Namespace) -> list[str]:
     cmd = ["--problem", args.problem, "--models", *args.models]
     if args.split != "validation":
         cmd.extend(["--split", args.split])
-    if args.batch_size != 15:
+    if args.batch_size is not None:
         cmd.extend(["--batch_size", str(args.batch_size)])
     if args.steps is not None:
         cmd.extend(["--steps", args.steps])
@@ -104,8 +108,7 @@ def _build_common_args(args: argparse.Namespace) -> list[str]:
         cmd.extend(["--temporal_skips", str(args.temporal_skips)])
     if args.max_batches is not None:
         cmd.extend(["--max_batches", str(args.max_batches)])
-    if args.no_autotune:
-        cmd.append("--no_autotune")
+    cmd.extend(["--seed", str(args.seed)])
     if args.no_tqdm:
         cmd.append("--no_tqdm")
     return cmd

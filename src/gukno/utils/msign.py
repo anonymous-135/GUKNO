@@ -25,7 +25,9 @@ ABC_LIST_STABLE: list[tuple[float, float, float]] = [
     (a / 1.01, b / 1.01**3, c / 1.01**5) for (a, b, c) in ABC_LIST[:-1]
 ] + [ABC_LIST[-1]]
 
-ABC_ARRAY_STABLE = jnp.asarray(ABC_LIST_STABLE, dtype=jnp.bfloat16)
+# float32, not bfloat16: bfloat16 rounded e.g. 8.287 to 8.1875. After the 10
+# default steps the polar factor is the same to ~1e-7 either way.
+ABC_ARRAY_STABLE = jnp.asarray(ABC_LIST_STABLE, dtype=jnp.float32)
 
 @partial(jax.jit, static_argnames=["steps", "eps"])
 def msign(g: jnp.ndarray, steps: int = 10, eps: float = 1e-6) -> jnp.ndarray:

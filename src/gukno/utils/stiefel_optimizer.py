@@ -22,6 +22,11 @@ from .msign import msign
 from chex import assert_rank
 
 
+def _jax_euclidean_gradient(gradient):
+    """Convert JAX's complex derivative convention to a descent direction."""
+    return jnp.conj(gradient) if jnp.iscomplexobj(gradient) else gradient
+
+
 # --------------------------------------------------------------------------- #
 #  Quart-root finding for lambda
 # --------------------------------------------------------------------------- #
@@ -54,11 +59,11 @@ def _solve_optimal_lambda(c, d_mat, e_mat, start_val=0.5, max_iter=5):
 # --------------------------------------------------------------------------- #
 
 def _stiefel_retract(g, x, eta, lam, find_root):
-    """Riemannian gradient + proximal retraction (steps 2-8 of Algorithm 1).
+    """POGO relative gradient + proximal correction for column-Stiefel matrices.
 
     Args:
         g: Preconditioned gradient from base optimizer.
-        x: Current parameter matrix on St(p,n).
+        x: Current ``(n, p)`` parameter matrix satisfying ``x^H x = I_p``.
         eta: Learning rate.
         lam: Fixed retraction parameter (used if find_root=False).
         find_root: Whether to solve for optimal lambda for each parameter.
@@ -66,32 +71,34 @@ def _stiefel_retract(g, x, eta, lam, find_root):
     Returns:
         Update delta (x_new - x).
     """
-    # Step 2: Riemannian gradient — G = X @ Skew(X^H @ G)
-    xhg = x.conj().T @ g
-    skew = (xhg - xhg.conj().T) * 0.5
-    g_riem = x @ skew
+    # POGO is stated for row-orthonormal matrices P. Transposing its relative
+    # gradient 0.5 * (P P^H G - P G^H P) to our column convention gives the
+    # expression below. On the manifold, X^H X = I and its first term is G.
+    # Unlike X @ skew(X^H G), this keeps the normal-complement component that
+    # changes a rectangular X's span.
+    x_gram = x.conj().T @ x
+    relative_gradient = 0.5 * (g @ x_gram - x @ g.conj().T @ x)
 
     # Step 3: Intermediate step — M = X - η * G_riem
-    m = x - eta * g_riem
+    m = x - eta * relative_gradient
+    gram = m.conj().T @ m
+    eye = jnp.eye(gram.shape[0], dtype=gram.dtype)
+    gram_error = gram - eye
 
     # Steps 4-7: Find lambda
     if find_root:
-        # P(lambda) = ||C - lambda D + lambda^2 E||^2
-        # C = M M^H - I
-        # D = M M^H C + C M M^H
-        # E = C M M^H C
-        mmh = m @ m.conj().T
-        c_mat = mmh - jnp.eye(mmh.shape[0], dtype=mmh.dtype)
-        d_mat = mmh @ c_mat + c_mat @ mmh
-        e_mat = c_mat @ mmh @ c_mat
-
-        lam_eff = _solve_optimal_lambda(c_mat, d_mat, e_mat)
+        # The endpoint is M - lambda M C, where C = M^H M - I. Its column
+        # Gram error is C - lambda D + lambda^2 E. Work with p x p matrices:
+        # M M^H - I_n cannot vanish for a tall column-Stiefel matrix.
+        d_mat = gram @ gram_error + gram_error @ gram
+        e_mat = gram_error @ gram @ gram_error
+        lam_eff = _solve_optimal_lambda(gram_error, d_mat, e_mat)
     else:
         lam_eff = lam
 
-    # Step 8: Retraction — X_new = M + λ(I - M M^H) M = M - λ C M
-    c_mat = m @ m.conj().T - jnp.eye(m.shape[0], dtype=m.dtype)
-    x_new = m - lam_eff * (c_mat @ m)
+    # Step 8: X_new = M + lambda (I - M M^H) M. Associate the products as
+    # M @ (I - M^H M), avoiding an unnecessary n x n matrix for n >= p.
+    x_new = m - lam_eff * (m @ gram_error)
 
     return x_new - x
 
@@ -116,22 +123,26 @@ def _muon_admm_retract(g, x, eta, steps, rho):
     x_aux0 = grad + 2.0 * w @ lam0
     omega0 = jnp.zeros_like(x_aux0)
 
+    def multiplier(x_aux, omega):
+        p = w.conj().T @ (omega / rho + x_aux - grad)
+        return 0.25 * (p + p.conj().T)
+
     def body(carry, _):
-        lam_cur, x_aux_cur, omega_cur = carry
-        p = w.conj().T @ (omega_cur / rho + x_aux_cur - grad)
-        lam_upd = 0.25 * (p + p.conj().T)
-
-        b = grad + 2.0 * w @ lam_upd - omega_cur / rho
-
+        x_aux, omega = carry
+        normal = 2.0 * w @ multiplier(x_aux, omega)
+        b = grad + normal - omega / rho
         eye = jnp.eye(b.shape[1], dtype=b.dtype)
-        p_pos = 0.5 * (eye + msign(b.conj().T @ b - (1.0 / (rho**2)) * eye))  # ty:ignore[unsupported-operator]
-        x_aux_upd = (b - (1.0 / rho) * msign(b)) @ p_pos
+        p_pos = 0.5 * (eye + msign(b.conj().T @ b - eye / rho**2))
+        x_aux = (b - msign(b) / rho) @ p_pos
+        omega = omega + rho * (x_aux - normal - grad)
+        return (x_aux, omega), None
 
-        omega_upd = omega_cur + rho * (x_aux_upd - 2.0 * w @ lam_upd - grad)
-        return (lam_upd, x_aux_upd, omega_upd), None
-
-    (lam_final, _, _), _ = jax.lax.scan(body, (lam0, x_aux0, omega0), length=steps)
-
+    # The final direction needs only the last multiplier, not the two
+    # expensive polar factors for auxiliary variables that are never read.
+    lam_final = lam0
+    if steps > 0:
+        (x_aux, omega), _ = jax.lax.scan(body, (x_aux0, omega0), length=steps - 1)
+        lam_final = multiplier(x_aux, omega)
     direction = msign(grad + 2.0 * w @ lam_final)
     w_new = msign(w - eta * direction)
     x_new = w_new.T if transpose else w_new  # ty:ignore[unresolved-attribute]
@@ -150,6 +161,7 @@ def stiefel_sgd(
     learning_rate: Union[float, optax.Schedule] = 1e-2,
     lam: float = 0.5,
     find_root: bool = False,
+    conjugate_gradient: bool = True,
 ) -> base.GradientTransformation:
     """Proximal One-step Geometric Orthoptimizer with SGD base.
 
@@ -172,8 +184,19 @@ def stiefel_sgd(
         if params is None:
             raise ValueError("stiefel_sgd requires params to be passed to update.")
         eta = lr_fn(state.count)
+        gradient_fn = (
+            _jax_euclidean_gradient
+            if conjugate_gradient
+            else lambda gradient: gradient
+        )
         new_updates = jax.tree.map(
-            lambda grad, x: _stiefel_retract(grad, x, eta, lam, find_root),
+            lambda grad, x: _stiefel_retract(
+                gradient_fn(grad),
+                x,
+                eta,
+                lam,
+                find_root,
+            ),
             updates, params,
         )
         return new_updates, StiefelSGDState(count=state.count + 1)
@@ -197,6 +220,7 @@ def stiefel_vectoradam(
     eps: float = 1e-8,
     lam: float = 0.5,
     find_root: bool = False,
+    conjugate_gradient: bool = True,
 ) -> base.GradientTransformation:
     """Proximal One-step Geometric Orthoptimizer with VectorAdam base.
 
@@ -234,15 +258,21 @@ def stiefel_vectoradam(
 
         count = state.count + 1
         eta = lr_fn(count)
+        gradient_fn = (
+            _jax_euclidean_gradient
+            if conjugate_gradient
+            else lambda gradient: gradient
+        )
+        euclidean_updates = jax.tree.map(gradient_fn, updates)
 
         # Update moments
         new_exp_avg = jax.tree.map(
             lambda m, g: beta1 * m + (1 - beta1) * g,
-            state.exp_avg, updates,
+            state.exp_avg, euclidean_updates,
         )
         new_exp_avg_sq = jax.tree.map(
             lambda m, g: beta2 * m + (1 - beta2) * jnp.sum((g.conj() * g).real, axis=(-1, -2)),
-            state.exp_avg_sq, updates,
+            state.exp_avg_sq, euclidean_updates,
         )
 
         bias_correction1 = 1 - beta1 ** count
@@ -281,6 +311,7 @@ def stiefel_muon_admm(
     learning_rate: Union[float, optax.Schedule] = 1e-2,
     steps: int = 10,
     rho: float = 4.0,
+    conjugate_gradient: bool = True,
 ) -> base.GradientTransformation:
     """Muon-ADMM style Stiefel optimizer as an Optax transformation.
 
@@ -304,11 +335,35 @@ def stiefel_muon_admm(
             raise ValueError("stiefel_muon_admm requires params to be passed to update.")
 
         eta = lr_fn(state.count)
-        new_updates = jax.tree.map(
-            lambda grad, x: _muon_admm_retract(grad, x, eta, steps, rho),
-            updates,
-            params,
+        gradient_fn = (
+            _jax_euclidean_gradient
+            if conjugate_gradient
+            else lambda gradient: gradient
         )
+        # Glow mixing matrices have identical shapes. Batch their independent
+        # retractions without changing the optimizer state or module layout.
+        gradients, tree = jax.tree.flatten(updates)
+        matrices = tree.flatten_up_to(params)
+        groups = {}
+        for i, matrix in enumerate(matrices):
+            groups.setdefault((matrix.shape, matrix.dtype), []).append(i)
+
+        def retract(g, x):
+            return _muon_admm_retract(gradient_fn(g), x, eta, steps, rho)
+
+        deltas = [None] * len(matrices)
+        for indices in groups.values():
+            if len(indices) == 1:
+                i, = indices
+                deltas[i] = retract(gradients[i], matrices[i])
+            else:
+                batch = jax.vmap(retract)(
+                    jnp.stack([gradients[i] for i in indices]),
+                    jnp.stack([matrices[i] for i in indices]),
+                )
+                for i, delta in zip(indices, batch, strict=True):
+                    deltas[i] = delta
+        new_updates = tree.unflatten(deltas)
         return new_updates, StiefelMuonADMMState(count=state.count + 1)
 
     return base.GradientTransformation(init_fn, update_fn)
