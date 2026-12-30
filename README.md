@@ -5,6 +5,7 @@
 **Koopman neural operators with structure-preserving latent evolution**
 
 [![Data](https://img.shields.io/badge/data-10.5281%2Fzenodo.25494720-1f6feb)](https://doi.org/10.5281/zenodo.25494720)
+[![Models](https://img.shields.io/badge/models-10.5281%2Fzenodo.25755571-8250df)](https://doi.org/10.5281/zenodo.25755571)
 [![Python](https://img.shields.io/badge/python-3.12-3776ab?logo=python&logoColor=white)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-MIT-2da44e)](LICENSE)
 
